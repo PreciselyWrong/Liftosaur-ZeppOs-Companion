@@ -258,7 +258,12 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
   };
   const withFd = (name, flag, fn) => {
     const fd = fs.openSync({ path: name, flag });
-    if (!Number.isInteger(fd) || fd < 0) throw new Error(`open ${name} failed (fd=${String(fd)})`);
+    if (!Number.isInteger(fd) || fd < 0) {
+      const err = new Error(`open ${name} failed (fd=${String(fd)})`);
+      // No descriptor means nothing was written, which lets the caller write another way at once.
+      err.openFailed = true;
+      throw err;
+    }
     let writeErr = null;
     try {
       fn(fd);
@@ -385,6 +390,8 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
   let disk = null;
   // Shallow snapshot retained only while the files cannot store the latest state.
   let memory = null;
+  // Set once the log cannot be opened: later saves of this run write whole copies.
+  let appendUnavailable = false;
   // Plan object and its copy identity `{ ref, seq, sum }` so recovery avoids re-parsing or re-writing it.
   let knownPlan = null;
   // Set when a session file did not read: until a read shows no session this run has not handed
@@ -771,8 +778,20 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
         ))}`;
         const lowMemory = typeof isMemoryLow === 'function' && isMemoryLow();
         const logLimit = Math.max(lowMemory ? LOG_LOW_CAP : LOG_MIN, current.baseSize);
-        if (disk.logLength + line.length <= logLimit) {
-          files.append(names.log, line);
+        let appended = !appendUnavailable && disk.logLength + line.length <= logLimit;
+        if (appended) {
+          try {
+            files.append(names.log, line);
+          } catch (err) {
+            if (!(err && err.openFailed)) throw err;
+            // An Active 2 refused to open the log with 1 MB free: a failed save on every tap, each one
+            // followed by a reread of all the files. The whole copy below stores this save instead.
+            appendUnavailable = true;
+            appended = false;
+            note('append unavailable:', message(err));
+          }
+        }
+        if (appended) {
           disk.logLength += line.length;
           current.hashes.length = keep;
           for (const text of added) current.hashes.push(hash32(text) | 0);

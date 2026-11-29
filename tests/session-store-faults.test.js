@@ -307,11 +307,13 @@ test('write failure note logs raw openSync result and session file sizes', (t) =
   const p = plan(1);
   store.save({ plan: p, journal: sets(1) });
   fs.openSync = () => -12;
+  fs.writeFileSync = () => { throw new Error('EIO'); };
   const saved = store.save({ plan: p, journal: sets(2) });
   assert.equal(saved, false);
+  const openLog = logs.find((line) => line.includes('[session-store] append unavailable:'));
+  assert.match(openLog, /fd=-12/);
   const failureLog = logs.find((line) => line.includes('[session-store] write failed:'));
   assert.ok(failureLog, `expected write failed log, got: ${logs.join(' | ')}`);
-  assert.match(failureLog, /fd=-12/);
   assert.match(failureLog, /lifto-session-[ab]\.dat=(?:-|\d+)/);
   assert.match(failureLog, /lifto-session-plan-[ab]\.dat=\d+/);
   assert.match(failureLog, /lifto-session-log\.dat=(?:-|\d+)/);
@@ -330,19 +332,22 @@ test('when openSync fails, whole-state writes fall back to writeFileSync and fai
     fs.openSync = realOpen;
     assert.deepEqual(createSessionStore(createWatchFileAdapter(fs)).load().journal, sets(1));
   }
-  // 2. openSync fails after the session exists: append fails, next save recovers with a whole copy.
+  // 2. openSync fails after the session exists (seen on an Active 2 with 1 MB free): nothing was
+  // written, so the same save stores a whole copy, and later saves stop trying to open.
   {
     const fs = createFakeZosFs();
     const store = createSessionStore(createWatchFileAdapter(fs));
     const p = plan(1);
     assert.equal(store.save({ plan: p, journal: sets(1) }), true);
     const realOpen = fs.openSync;
-    fs.openSync = () => -1;
+    let opens = 0;
+    fs.openSync = () => { opens += 1; return -1; };
     const results = [];
     for (let i = 2; i <= 6; i++) results.push(store.save({ plan: p, journal: sets(i) }));
     fs.openSync = realOpen;
-    assert.deepEqual(results, [false, true, false, true, false]);
-    assert.equal(createSessionStore(createWatchFileAdapter(fs)).load().journal.length, 5);
+    assert.deepEqual(results, [true, true, true, true, true]);
+    assert.equal(opens, 1, 'one failed open is enough to stop appending for this run');
+    assert.equal(createSessionStore(createWatchFileAdapter(fs)).load().journal.length, 6);
   }
   // 3. writeChunks throws mid-write: falls back to writeFileSync in the same save call.
   {
