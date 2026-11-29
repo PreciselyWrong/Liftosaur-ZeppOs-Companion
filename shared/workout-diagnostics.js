@@ -131,12 +131,13 @@ function sanitizeDetail(raw) {
 const HEALTH_NUMBERS = [
   'at', 'renderMs', 'renderWorstMs', 'saveMs', 'saveWorstMs', 'persistMs', 'persistWorstMs', 'persistBytes',
   'persistWorstBytes', 'journal', 'replyBytes', 'appPeak', 'minFree', 'imageRequests', 'imageRefusals',
-  'imageFailures', 'imageOverlaps',
+  'imageFailures', 'imageOverlaps', 'saveFailures',
 ];
 const REPLY_KINDS = new Set([
   'EMPTY', 'DATA', 'WORKOUT', 'WORKOUT_REF', 'NO_WORKOUT', 'TIMEOUT', 'ERROR_UNKNOWN',
   ...Object.values(ERROR_CODES).map((code) => `ERROR_${code}`),
 ]);
+const SAVE_FAILURES = new Set(['write', 'unreadable']);
 const REPLY_TYPES = new Set([...Object.values(MESSAGE_TYPES), 'NONE']);
 
 // Durations, sizes and counts only; anything else a caller passes is dropped.
@@ -154,6 +155,8 @@ function sanitizeHealthRun(raw, withClean) {
   if (replyType) run.replyType = replyType;
   const replyKindValue = safeEnum(raw.replyKind, REPLY_KINDS);
   if (replyKindValue) run.replyKind = replyKindValue;
+  const saveFailure = safeEnum(raw.saveFailure, SAVE_FAILURES);
+  if (saveFailure) run.saveFailure = saveFailure;
   if (withClean && typeof raw.clean === 'boolean') run.clean = raw.clean;
   return run;
 }
@@ -892,9 +895,40 @@ export function formatWorkoutDiagnostics(raw) {
 export function summarizeWorkoutHealth(raw) {
   const report = sanitizeReport(raw);
   if (!report?.health) return null;
-  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs } = report.health.run;
+  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, saveFailures, saveFailure } = report.health.run;
   const runtime = report.details?.runtime;
-  return { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, appVersion: runtime?.appVersion, appCode: runtime?.appCode };
+  return { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, saveFailures, saveFailure, appVersion: runtime?.appVersion, appCode: runtime?.appCode };
+}
+
+// Without the opt-in the stored summary says in which minute the runs were, not at which millisecond:
+// when a lifter trains does not need more precision than the page shows.
+function toMinutes(health) {
+  const rounded = (run) => (Number.isSafeInteger(run?.at) ? { ...run, at: run.at - (run.at % 60_000) } : run);
+  return { ...health, run: rounded(health.run), ...(health.previous ? { previous: rounded(health.previous) } : {}) };
+}
+
+// The health summary is counters, durations, sizes and memory figures plus the installed build: no
+// workout content. The phone keeps it whatever the diagnostics toggle says; the build rides along
+// so the About line works too.
+export function storeWatchHealth(storage, raw) {
+  const health = sanitizeHealth(raw?.health);
+  if (!health) return false;
+  const { appVersion, appCode } = raw.health.runtime || {};
+  const runtime = sanitizeRuntime({ appVersion, appCode });
+  try {
+    storage.setItem(WORKOUT_DIAGNOSTICS_KEY, JSON.stringify(buildReport([], runtime ? { runtime } : undefined, [], toMinutes(health))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// What stays of a stored report when the step log is turned off: the health summary and the build.
+export function withoutDiagnosticSteps(raw) {
+  const report = sanitizeReport(raw);
+  if (!report?.health) return null;
+  const runtime = report.details?.runtime;
+  return JSON.stringify(buildReport([], runtime ? { runtime } : undefined, [], report.health));
 }
 
 function formatHealth(health, mib) {

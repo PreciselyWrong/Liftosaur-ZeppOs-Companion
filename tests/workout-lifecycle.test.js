@@ -1,4 +1,5 @@
 import { stopRestPulseAnimation } from '../shared/rest-visual.js';
+import { readWatchOptions } from '../shared/watch-options.js';
 import { holdExerciseImagesWhile, UI_WORK_QUIET_MS } from '../shared/exercise-image-client.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -36,6 +37,7 @@ function fixture() {
   diagnostics.setEnabled(true);
   const controller = {
     persist: () => calls.push('persist'),
+    adjustWeight: () => calls.push('adjust'),
     dispose: () => calls.push('dispose'),
     configureTimedSets: () => calls.push('configure'),
     retryPendingWrites: async () => false,
@@ -53,7 +55,7 @@ function fixture() {
     clockTimer: null, vibrationTimer: null, vibrator: null,
     isDispatchingClick: false, workoutDiagnostics: diagnostics, WORKOUT_DIAGNOSTIC_CODES,
     memoryProbe: { probe() {} },
-    workoutController: controller, accountSettings: null, isNotesModalOpen: false,
+    workoutController: controller, accountSettings: null, isNotesModalOpen: false, watchOptions: readWatchOptions(), applyWatchOptions: () => false,
     exerciseImages: null, widgetInstance: {}, nativePauseReconciler: { loseFocus() {} },
     screen: EXTENSION_SCREENS.SESSION, EXTENSION_SCREENS, SESSION_STATES, MESSAGE_TYPES,
     preparationImageUrl: null, activeWidgets: [{}], liveWidgets: {},
@@ -79,13 +81,16 @@ function fixture() {
     clearTimeout: id => timers.delete(id),
     console: { log() {} }, Date,
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
+    stepperSaveTimer: null, heldSteppers: null, hiddenSteppers: {},
+    STEPPER_SAVE_DELAY_MS: Number(/const STEPPER_SAVE_DELAY_MS = (\d+);/.exec(source)[1]),
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
     memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
   };
   vm.createContext(env);
   const functions = ['loadDisplaySettings', 'selectedScreenOnDuration', 'applyDisplayHold',
     'stopRestBezelAnimation', 'resetDisplayHold', 'scheduleRenderUI', 'renderUI', 'drawScreen', 'clearWidgets', 'addRawWidget',
-    'createSpecWidget', 'addActionWidget', 'resetConnectionRetry', 'syncCompletedSets'];
+    'createSpecWidget', 'addActionWidget', 'resetConnectionRetry', 'syncCompletedSets',
+    'cancelStepperSave', 'flushStepperSave', 'adjustSet', 'releaseHeldSteppers'];
   if (source.includes('function cancelScheduledRender(')) functions.push('cancelScheduledRender');
   vm.runInContext(functions.map(extract).join('\n'), env);
   const lifecycle = source.slice(source.lastIndexOf('    onResume() {'), source.lastIndexOf('\n  })'));
@@ -323,4 +328,32 @@ test('a resumed page does not upload the same diagnostics report again', async (
   await env.loadDisplaySettings();
   assert.ok(Array.isArray(payloads[0].diagnostics.events), 'the first settings request carries the report');
   assert.equal(payloads[1].diagnostics?.events, undefined, 'the resume request does not resend it');
+});
+
+test('the real stepper save: a redraw and a pause write the pending adjustment, a destroy writes nothing', () => {
+  const pending = (env, timers) => { env.adjustSet('adjustWeight', 1); assert.equal(timers.size, 1, 'the delayed write is armed'); };
+  {
+    const { env, calls, timers } = fixture();
+    pending(env, timers);
+    calls.length = 0;
+    env.renderUI();
+    assert.deepEqual(calls.filter((call) => call === 'persist'), ['persist'], 'a redraw flushes it');
+    assert.equal(timers.size, 0);
+  }
+  {
+    const { env, calls, timers } = fixture();
+    pending(env, timers);
+    calls.length = 0;
+    env.lifecycle.onPause();
+    assert.deepEqual(calls.filter((call) => call === 'persist'), ['persist'], 'a pause writes it, once');
+    assert.equal(timers.size, 0, 'and no timer is left to write again');
+  }
+  {
+    const { env, calls, timers } = fixture();
+    pending(env, timers);
+    calls.length = 0;
+    env.lifecycle.onDestroy();
+    assert.equal(calls.includes('persist'), false, 'a bare destroy writes nothing');
+    assert.equal(timers.size, 0, 'and cancels the timer');
+  }
 });

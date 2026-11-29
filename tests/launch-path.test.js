@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readWatchOptions } from '../shared/watch-options.js';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { launchPlanFor, programForSavedPlan, suggestedProgramIndex } from '../shared/selection.js';
@@ -44,6 +45,7 @@ function widgetLaunch({ planAdapter = null } = {}) {
   const sent = [];
   const state = {
     screen: 'LOADING', programs: null, accountSettings: null, defaultWorkoutPlan: null, defaultWorkoutFetchedAt: null,
+    watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     isBusy: false, statusMessage: '', errorMessage: '', selectedProgram: null, outline: null, listPage: 0,
     isTearingDown: false, console: { log() {} }, Date,
     EXTENSION_SCREENS, MESSAGE_TYPES, PHONE_CONNECTING_MESSAGE: 'Connecting',
@@ -117,6 +119,7 @@ test('the launch and the onResume that follows it share one settings request', a
     lifecycleGeneration: 3, displaySettingsLoad: null, isTearingDown: false, accountSettings: null,
     isNotesModalOpen: false, screen: 'LOADING', EXTENSION_SCREENS, MESSAGE_TYPES,
     workoutDiagnostics: { isEnabled: () => false, setEnabled() {}, record() {}, prepareUpload: () => ({ payload: {}, commit() {} }) },
+    applyWatchOptions: () => false,
     WORKOUT_DIAGNOSTIC_CODES: {}, deviceStorage: null,
     exerciseImages: null, workoutController: { configureTimedSets() {} },
     normalizeWorkoutDiagnosticsEnabled: Boolean, normalizeExerciseImages: Boolean, normalizeGetReadySeconds: Number,
@@ -145,7 +148,7 @@ test('Workout Home preloads the images of the next workout it offers', () => {
   const state = {
     isEditLastSetOpen: false, isSyncDetailsOpen: false, isWorkoutTimerControlsOpen: false,
     discardConfirmationRequested: false, phoneRequiredReason: null, isNotesModalOpen: false,
-    screen: 'HOME', isBusy: false, EXTENSION_SCREENS,
+    screen: 'HOME', isBusy: false, EXTENSION_SCREENS, watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     defaultWorkoutPlan: { exercises: [{ imageUrl: 'https://example.com/a.png' }, { imageUrl: null }, { imageUrl: 'https://example.com/b.jpeg' }] },
     exerciseImages: { preload: (urls) => preloads.push(urls) },
     memoryGovernor: { allowsImagePreload: () => true },

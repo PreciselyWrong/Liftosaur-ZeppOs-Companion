@@ -251,8 +251,18 @@ export function createWatchDiagnostics(storage, now = () => Date.now(), sampleMe
     });
   }
 
+  // The installed build only, read once: it is no device detail and lets the phone name the version
+  // while the opt-in report is off.
+  let build;
   function healthSummary() {
-    return { version: DIAGNOSTICS_VERSION, seq: healthSeq, unclean, run, ...(previous ? { previous } : {}) };
+    if (build === undefined) {
+      build = null;
+      try {
+        const info = isFn(providers.build) ? providers.build() : null;
+        if (info && typeof info.appVersion === 'string') build = { appVersion: info.appVersion, appCode: info.appCode };
+      } catch {}
+    }
+    return { version: DIAGNOSTICS_VERSION, seq: healthSeq, unclean, run, ...(build ? { runtime: build } : {}), ...(previous ? { previous } : {}) };
   }
 
   function cancelHealthWrite() {
@@ -450,13 +460,22 @@ export function createWatchDiagnostics(storage, now = () => Date.now(), sampleMe
       noteHealthMemory(sample);
       return sample;
     },
+    noteSaveFailure(kind) {
+      changeHealth(() => {
+        run.saveFailures = (run.saveFailures || 0) + 1;
+        run.saveFailure = kind;
+      });
+    },
+    // The health summary always leaves; the steps only with the opt-in.
     prepareUpload() {
       const none = { payload: {}, commit() {} };
-      if (!enabled) return none;
       try {
         loadHealth();
-        flushLines();
-        const lines = journal ? journal.readLines() : pendingLines.slice();
+        let lines = [];
+        if (enabled) {
+          flushLines();
+          lines = journal ? journal.readLines() : pendingLines.slice();
+        }
         const health = healthSummary();
         const seq = healthSeq;
         if (lines.length > 0) {

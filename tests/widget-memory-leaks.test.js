@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readWatchOptions } from '../shared/watch-options.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -159,7 +160,7 @@ test('renderExerciseInfo reads current workout view at click time instead of cap
     LAYOUT: { fit: (props) => props },
     px: (v) => v,
     font: () => 18,
-    exerciseImages: null,
+    exerciseImages: null, watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     workoutController: { view: () => currentView },
     addWidget(_type, props) {
       createdButtons.push(props);

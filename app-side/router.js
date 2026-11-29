@@ -8,7 +8,7 @@
 
 import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply, workoutSignature } from '../shared/protocol.js';
 import { isValidReply } from '../shared/protocol-schema.js';
-import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
+import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, storeWatchHealth, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
 import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 import { encodeCompactPlan } from '../shared/compact-plan.js';
 import { projectWorkout } from './workout-service.js';
@@ -238,8 +238,9 @@ export function createSideRouter({ programService = null, workoutService = null,
             try {
               diagnosticsEnabled = normalizeWorkoutDiagnosticsEnabled(diagnosticsStorage?.getItem(WORKOUT_DIAGNOSTICS_ENABLED_KEY));
             } catch {}
-            if (diagnosticsEnabled && rawMessage.payload?.diagnostics && diagnosticsStorage) {
-              createWorkoutDiagnostics(diagnosticsStorage).replace(rawMessage.payload.diagnostics);
+            if (rawMessage.payload?.diagnostics && diagnosticsStorage) {
+              if (diagnosticsEnabled) createWorkoutDiagnostics(diagnosticsStorage).replace(rawMessage.payload.diagnostics);
+              else storeWatchHealth(diagnosticsStorage, rawMessage.payload.diagnostics);
             }
             const result = await workoutService.getSettings();
             return createReply(rawMessage, MESSAGE_TYPES.SETTINGS_DATA, {

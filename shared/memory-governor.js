@@ -67,14 +67,34 @@ export function createMemoryGovernor({
   sampleIntervalMs = MEMORY_SAMPLE_INTERVAL_MS,
   onLevelChange = null,
 } = {}) {
-  let currentLevel = MEMORY_LEVELS.GREEN;
+  let measured = MEMORY_LEVELS.GREEN;
+  let mode = 'auto';
   let lastSampleAt = null;
   let lastReading = null;
+
+  // The lifter can adjust the level: light acts as at least Red (a measured Critical still wins, so it
+  // never protects less than auto), full shows Green. What the watch measures keeps being tracked, so
+  // auto resumes from the real level.
+  const effective = () => {
+    if (mode === 'full') return MEMORY_LEVELS.GREEN;
+    if (mode === 'light' && measured !== MEMORY_LEVELS.CRITICAL) return MEMORY_LEVELS.RED;
+    return measured;
+  };
+  // Saving the session is never pinned to Green: full only decides what is drawn and polled, so the
+  // store and the optional flash appends keep following the real level at the worst moment.
+  const savePath = () => (mode === 'full' ? measured : effective());
+  function move(nextMeasured, nextMode) {
+    const previous = effective();
+    measured = nextMeasured;
+    mode = nextMode;
+    const next = effective();
+    if (next !== previous && typeof onLevelChange === 'function') onLevelChange(next, previous, lastReading);
+  }
 
   function sample({ force = false } = {}) {
     const timestamp = now();
     if (!force && lastSampleAt !== null && timestamp - lastSampleAt < sampleIntervalMs) {
-      return currentLevel;
+      return effective();
     }
     lastSampleAt = timestamp;
     let reading = null;
@@ -84,31 +104,25 @@ export function createMemoryGovernor({
       reading = null;
     }
     lastReading = reading;
-    const nextLevel = evaluateMemoryLevel(reading, currentLevel);
-    if (nextLevel !== currentLevel) {
-      const previousLevel = currentLevel;
-      currentLevel = nextLevel;
-      if (typeof onLevelChange === 'function') {
-        onLevelChange(nextLevel, previousLevel, reading);
-      }
-    }
-    return currentLevel;
+    move(evaluateMemoryLevel(reading, measured), mode);
+    return effective();
   }
 
   return {
     sample,
-    level: () => currentLevel,
+    setMode: (next) => move(measured, next === 'light' || next === 'full' ? next : 'auto'),
+    level: effective,
     lastMemory: () => lastReading,
-    allowsImagePreload: () => currentLevel === MEMORY_LEVELS.GREEN,
-    allowsHaloAnimation: () => currentLevel === MEMORY_LEVELS.GREEN,
-    pollIntervalMultiplier: () => (currentLevel === MEMORY_LEVELS.GREEN ? 1 : 2),
-    allowsImageRequests: () => currentLevel === MEMORY_LEVELS.GREEN || currentLevel === MEMORY_LEVELS.AMBER,
-    allowsImageDecode: () => currentLevel === MEMORY_LEVELS.GREEN || currentLevel === MEMORY_LEVELS.AMBER,
-    allowsDecorativeHalos: () => currentLevel === MEMORY_LEVELS.GREEN || currentLevel === MEMORY_LEVELS.AMBER,
-    allowsDiagnosticsLineWrites: () => currentLevel !== MEMORY_LEVELS.CRITICAL,
-    allowsWholePlanRewrite: () => currentLevel === MEMORY_LEVELS.GREEN || currentLevel === MEMORY_LEVELS.AMBER,
-    allowsPolling: () => currentLevel !== MEMORY_LEVELS.CRITICAL,
-    shouldDropCachedDetails: () => currentLevel === MEMORY_LEVELS.CRITICAL,
-    showsLowMemoryChip: () => currentLevel === MEMORY_LEVELS.CRITICAL,
+    allowsImagePreload: () => effective() === MEMORY_LEVELS.GREEN,
+    allowsHaloAnimation: () => effective() === MEMORY_LEVELS.GREEN,
+    pollIntervalMultiplier: () => (effective() === MEMORY_LEVELS.GREEN ? 1 : 2),
+    allowsImageRequests: () => effective() === MEMORY_LEVELS.GREEN || effective() === MEMORY_LEVELS.AMBER,
+    allowsImageDecode: () => effective() === MEMORY_LEVELS.GREEN || effective() === MEMORY_LEVELS.AMBER,
+    allowsDecorativeHalos: () => effective() === MEMORY_LEVELS.GREEN || effective() === MEMORY_LEVELS.AMBER,
+    allowsDiagnosticsLineWrites: () => savePath() !== MEMORY_LEVELS.CRITICAL,
+    allowsWholePlanRewrite: () => savePath() === MEMORY_LEVELS.GREEN || savePath() === MEMORY_LEVELS.AMBER,
+    allowsPolling: () => effective() !== MEMORY_LEVELS.CRITICAL,
+    shouldDropCachedDetails: () => effective() === MEMORY_LEVELS.CRITICAL,
+    showsLowMemoryChip: () => effective() === MEMORY_LEVELS.CRITICAL,
   };
 }

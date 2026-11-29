@@ -1,4 +1,5 @@
 import { isPurpleRestRing, darkenColor } from '../shared/rest-visual.js';
+import { readWatchOptions } from '../shared/watch-options.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -307,11 +308,11 @@ test('exercise Info stays available with missing details and explains the empty 
     let button;
     let opened;
     let openedTitle;
-    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages', 'workoutController', 'SESSION_STATES',
+    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages', 'workoutController', 'SESSION_STATES', 'watchOptions',
       `${extractFunction(source, 'renderExerciseInfo')}; return renderExerciseInfo;`)(
       (type, props) => { button = props; }, { BUTTON: 'button' }, x => x,
       () => 20, {}, (title, content) => { opened = content; openedTitle = title; }, null,
-      { view: () => ({ state: 'ACTIVE_SET', exerciseName: 'Bench Press', exerciseDetails: details }) }, { REST: 'REST' });
+      { view: () => ({ state: 'ACTIVE_SET', exerciseName: 'Bench Press', exerciseDetails: details }) }, { REST: 'REST' }, readWatchOptions());
     render('Bench Press', details, 88, 36);
     assert.equal(button.text, 'Info');
     button.click_func();
@@ -426,7 +427,7 @@ test('prepared active set UI matches contracts: no purple pill, > Start set coun
 
   const env = {
     ...watchLayout,
-    normalizeWorkoutDisplaySettings, weightStepperDisplay, accountSettings: {},
+    normalizeWorkoutDisplaySettings, weightStepperDisplay, accountSettings: {}, watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     renderWorkoutProgress() {},
     isPurpleRestRing,
     darkenColor,

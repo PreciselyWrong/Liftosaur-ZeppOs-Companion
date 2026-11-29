@@ -237,7 +237,9 @@ test('thin recorder opt-in setting gates all diagnostics file writes and provide
   timer.runAll();
 
   assert.equal(fs.writes.filter((p) => p.startsWith('lifto-diagnostics')).length, 0);
-  assert.deepEqual(d.prepareUpload().payload, {});
+  // Only the health summary (counters, no steps) leaves while the opt-in is off.
+  const { diagnostics } = d.prepareUpload().payload;
+  assert.deepEqual(Object.keys(diagnostics).sort(), ['health', 'version']);
 });
 
 test('app-side router ingests thin recorder lines on GET_SETTINGS when enabled', async () => {

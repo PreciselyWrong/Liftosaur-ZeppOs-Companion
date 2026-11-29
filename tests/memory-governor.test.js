@@ -226,3 +226,46 @@ test('memory governor exposes per-level degradation predicates without gating ta
   assert.equal(gov.shouldDropCachedDetails(), true);
   assert.equal(gov.showsLowMemoryChip(), true);
 });
+
+function governorAt(freeKb, mode) {
+  let now = 0;
+  const gov = createMemoryGovernor({ readMemory: () => reading(freeKb), now: () => (now += MEMORY_SAMPLE_INTERVAL_MS) });
+  gov.setMode(mode);
+  gov.sample({ force: true });
+  return gov;
+}
+
+test('light mode never protects less than auto: at a measured Critical it keeps every Critical protection', () => {
+  const auto = governorAt(100, 'auto');
+  const light = governorAt(100, 'light');
+  for (const name of ['level', 'allowsPolling', 'shouldDropCachedDetails', 'showsLowMemoryChip', 'allowsDiagnosticsLineWrites', 'allowsWholePlanRewrite', 'allowsImageDecode']) {
+    assert.equal(light[name](), auto[name](), name);
+  }
+  assert.equal(light.level(), MEMORY_LEVELS.CRITICAL);
+});
+
+test('light mode is at least Red when memory is plentiful, and the more severe level otherwise', () => {
+  assert.equal(governorAt(500, 'light').level(), MEMORY_LEVELS.RED);
+  assert.equal(governorAt(300, 'light').level(), MEMORY_LEVELS.RED);
+  assert.equal(governorAt(200, 'light').level(), MEMORY_LEVELS.RED);
+  assert.equal(governorAt(100, 'light').level(), MEMORY_LEVELS.CRITICAL);
+});
+
+test('full mode pins the display level to Green but session saving follows the measured level', () => {
+  const full = governorAt(100, 'full');
+  assert.equal(full.level(), MEMORY_LEVELS.GREEN, 'images, halos and polling stay on as asked');
+  assert.equal(full.allowsWholePlanRewrite(), false, 'the session store is told memory is low');
+  assert.equal(full.allowsDiagnosticsLineWrites(), false, 'no optional flash append at the worst moment');
+  const roomy = governorAt(500, 'full');
+  assert.equal(roomy.allowsWholePlanRewrite(), true);
+  assert.equal(roomy.allowsDiagnosticsLineWrites(), true);
+});
+
+test('light mode escalates from Red to Critical when the measured level degrades, and auto adds nothing more', () => {
+  const changes = [];
+  const gov = createMemoryGovernor({ readMemory: () => reading(100), now: () => 0, onLevelChange: (next, previous) => changes.push([previous, next]) });
+  gov.setMode('light');
+  gov.sample({ force: true });
+  gov.setMode('auto');
+  assert.deepEqual(changes, [[MEMORY_LEVELS.GREEN, MEMORY_LEVELS.RED], [MEMORY_LEVELS.RED, MEMORY_LEVELS.CRITICAL]]);
+});

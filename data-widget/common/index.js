@@ -83,6 +83,7 @@ import {
   createNativePauseReconciler,
 } from '../../shared/workout-extension-metrics.js';
 import { createRestAlertTracker } from '../../shared/rest-alert.js';
+import { readWatchOptions, watchOptionsReply } from '../../shared/watch-options.js';
 import {
   EXTENSION_SCREENS,
   EXTENSION_TOP_BAR_LAYOUT,
@@ -170,6 +171,7 @@ const sessionStore = createSessionStore(
     legacy: legacySession,
     prefix: 'lifto-ext-session',
     isMemoryLow: () => !memoryGovernor.allowsWholePlanRewrite(),
+    onFail: (kind) => workoutDiagnostics.noteSaveFailure(kind),
   }
 );
 const diagnosticsStorage = createFileDiagnosticsStorage(watchFiles);
@@ -188,6 +190,7 @@ const workoutDiagnostics = createWorkoutDiagnostics(diagnosticsStorage, undefine
   persistHealth: true,
   journalLength: () => workoutController?.getJournalLength(),
   runtime: () => readWorkoutRuntimeInfo('workout', appApi.getPackageInfo, deviceInfo, getSystemInfo),
+  build: () => readWorkoutRuntimeInfo('workout', appApi.getPackageInfo),
   context: () => {
     let state;
     try { state = workoutController?.state(); } catch {}
@@ -243,23 +246,28 @@ const memoryGovernor = createMemoryGovernor({
     }
   },
 });
+const RARE_SYNC_FACTOR = 5;
+let lifterRequestedSync = false;
+
 function createGovernedRefreshPolicy() {
   const base = createWorkoutRefreshPolicy();
   let lastAllowedAt = null;
   let requested = false;
   return {
     request() {
+      // Only the Sync button asks the phone when the lifter chose to be the one who asks.
+      if (watchOptions.syncMode === 'manual' && !lifterRequestedSync) return;
       requested = true;
       base.request();
     },
     beginPoll(opts) {
       if (!memoryGovernor.allowsPolling()) return false;
-      const mult = memoryGovernor.pollIntervalMultiplier();
+      const mult = memoryGovernor.pollIntervalMultiplier() * (watchOptions.syncMode === 'rare' ? RARE_SYNC_FACTOR : 1);
       const now = Date.now();
       if (!requested && mult > 1 && lastAllowedAt !== null && now - lastAllowedAt < PASSIVE_REFRESH_INTERVAL_MS * mult) {
         return false;
       }
-      if (!base.beginPoll(opts)) return false;
+      if (!base.beginPoll(watchOptions.syncMode === 'manual' ? { ...opts, allowPassive: false } : opts)) return false;
       lastAllowedAt = now;
       requested = false;
       return true;
@@ -324,7 +332,7 @@ function setLightVibrationMode() {
 }
 
 function triggerRestVibration() {
-  if (isTearingDown || isPaused || !hasBuilt) return;
+  if (isTearingDown || isPaused || !hasBuilt || watchOptions.restVibration === 'false') return;
   const generation = lifecycleGeneration;
   try {
     stopVibration();
@@ -369,7 +377,74 @@ function triggerLightVibration() {
 
 let widgetInstance = null;
 let workoutController = null;
-let restAlertTracker = createRestAlertTracker();
+
+// The phone-tunable options, every default equal to the behavior before they existed. The last ones
+// received are kept in LocalStorage (compact, defaults omitted) and read before the first frame, so a
+// launch without a reply, or before it, behaves the way the lifter configured.
+const WATCH_OPTIONS_KEY = 'liftosaur.extension.options.v1';
+const restWarningSeconds = (options) => (options.restWarning === 'off' ? 0 : Number(options.restWarning));
+const hiddenSteppersOf = (options) => ({
+  weight: options.showWeightStepper === 'false',
+  reps: options.showRepsStepper === 'false',
+  rpe: options.showRpeStepper === 'false',
+});
+
+let storedOptionsText = null;
+let watchOptions = readWatchOptions();
+try {
+  storedOptionsText = deviceStorage ? deviceStorage.getItem(WATCH_OPTIONS_KEY, null) : null;
+  watchOptions = readWatchOptions({ opts: storedOptionsText ? JSON.parse(storedOptionsText) : null });
+} catch {
+  watchOptions = readWatchOptions();
+}
+memoryGovernor.setMode(watchOptions.memoryMode);
+let restAlertTracker = createRestAlertTracker({ warningSeconds: restWarningSeconds(watchOptions) });
+
+// The steppers the active-set screen leaves out. A reply that changes them while a set is on screen
+// waits for the first full redraw of another state (or screen), so a press aimed at a stepper never
+// lands on a row that moved under the finger.
+let hiddenSteppers = hiddenSteppersOf(watchOptions);
+let heldSteppers = null;
+
+function releaseHeldSteppers() {
+  if (!heldSteppers) return;
+  if (screen === EXTENSION_SCREENS.SESSION && workoutController?.state() === heldSteppers.state) return;
+  hiddenSteppers = heldSteppers.hidden;
+  heldSteppers = null;
+}
+
+// Written only when the compact form differs from what is stored: never on a tap.
+function storeWatchOptions(options) {
+  const compact = watchOptionsReply(options).opts;
+  const text = compact ? JSON.stringify(compact) : null;
+  if (!deviceStorage || text === storedOptionsText) return;
+  try {
+    if (text === null) deviceStorage.removeItem(WATCH_OPTIONS_KEY);
+    else deviceStorage.setItem(WATCH_OPTIONS_KEY, text);
+    storedOptionsText = text;
+  } catch {
+    console.log('[lifto-ext] watch options not stored');
+  }
+}
+
+// Returns whether any option differs from the one in force.
+function applyWatchOptions(settings) {
+  const next = readWatchOptions(settings);
+  const changed = JSON.stringify(next) !== JSON.stringify(watchOptions);
+  watchOptions = next;
+  memoryGovernor.setMode(next.memoryMode);
+  restAlertTracker.setWarningSeconds(restWarningSeconds(next));
+  storeWatchOptions(next);
+  const hidden = hiddenSteppersOf(next);
+  if (JSON.stringify(hidden) === JSON.stringify(hiddenSteppers)) heldSteppers = null;
+  else if (screen === EXTENSION_SCREENS.SESSION && [SESSION_STATES.ACTIVE_SET, SESSION_STATES.REST].includes(workoutController?.state())) {
+    heldSteppers = { hidden, state: workoutController.state() };
+  } else {
+    hiddenSteppers = hidden;
+    heldSteppers = null;
+  }
+  return changed;
+}
 let hasBuilt = false;
 let isTearingDown = false;
 let isPaused = false;
@@ -544,6 +619,37 @@ function scheduleRenderUI() {
 function cancelScheduledRender() {
   if (renderTimer !== null) clearTimeout(renderTimer);
   renderTimer = null;
+}
+
+// Stepper taps change memory and screen at once and are written when the lifter stops tapping: each
+// write is a flash append and the lifter reported seconds per tap. The owner accepted the trade-off:
+// an app or firmware crash inside this window loses an unvalidated adjustment, never a completed set,
+// because completing a set (and every other session change) writes the pending adjustments with it.
+// onPause, every redraw and every session change flush it. Nothing in the docs or tests says Zepp OS
+// calls onPause before onDestroy for a workout extension, and onDestroy may not touch storage, so the
+// window is kept short.
+const STEPPER_SAVE_DELAY_MS = 300;
+let stepperSaveTimer = null;
+
+function cancelStepperSave() {
+  if (stepperSaveTimer !== null) clearTimeout(stepperSaveTimer);
+  stepperSaveTimer = null;
+}
+
+// persist() writes the whole session and costs nothing when nothing changed, so it is the flush.
+function flushStepperSave() {
+  if (stepperSaveTimer === null) return;
+  cancelStepperSave();
+  workoutController?.persist();
+}
+
+function adjustSet(name, delta) {
+  workoutController[name](delta, { defer: true });
+  // A deferred tap does not count as a change for the click handler, so it holds image work itself:
+  // until the delayed write has happened, plus the quiet moment a write gets.
+  exerciseImages?.defer?.(STEPPER_SAVE_DELAY_MS + UI_WORK_QUIET_MS);
+  cancelStepperSave();
+  stepperSaveTimer = setTimeout(flushStepperSave, STEPPER_SAVE_DELAY_MS);
 }
 
 function consumeControllerUiChange() {
@@ -950,7 +1056,7 @@ function buildPlannedScreen(plan) {
 }
 
 function currentClockLabel() {
-  if (!timeSensor) return '';
+  if (!timeSensor || watchOptions.showClock === 'false') return '';
   try {
     const minutes = timeSensor.getMinutes();
     const hour = timeSensor.getFormatHour();
@@ -1038,7 +1144,7 @@ function openNotes(title, content, imageUrl = null) {
   activeNotesImageUrl = exerciseDisplayImageUrl(imageUrl);
   notesImageWidget = null;
   notesModalHasImage = Boolean(currentNotesPages()[0]?.image);
-  if (memoryGovernor.allowsImageDecode()) {
+  if (memoryGovernor.allowsImageDecode() && watchOptions.imagesInInfo !== 'false') {
     exerciseImages?.load(activeNotesImageUrl, { retry: true, priority: true });
   }
   isNotesModalOpen = true;
@@ -1046,8 +1152,9 @@ function openNotes(title, content, imageUrl = null) {
 }
 
 function renderExerciseInfo(exerciseName, details, y, height, imageUrl, prefetch = true) {
+  if (watchOptions.showInfoButton === 'false') return;
   // A set under way never asks the phone for an image: the BLE transfer would overlap the set sync.
-  if (prefetch) exerciseImages?.prefetch(imageUrl);
+  if (prefetch && watchOptions.imagePreload !== 'false') exerciseImages?.prefetch(imageUrl);
   addWidget(widget.BUTTON, {
     x: px(356),
     y: px(y),
@@ -1251,7 +1358,7 @@ function renderRestBezel(rest) {
   if (!widgetPlan) stopRestBezelAnimation();
   restHaloWidgets = [];
 
-  const includeHalos = memoryGovernor.allowsDecorativeHalos();
+  const includeHalos = memoryGovernor.allowsDecorativeHalos() && watchOptions.restHalo !== 'false';
   const { layers } = createRestHaloLayers({
     width: W,
     height: H,
@@ -1832,7 +1939,7 @@ function renderReadyScreen(view) {
   const ready = readyExercisePage(view.overviewExercises, readyPage);
   const { exercises, page, totalPages } = ready;
   const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages)
-    && memoryGovernor.allowsImageDecode();
+    && memoryGovernor.allowsImageDecode() && watchOptions.imagesInList !== 'false';
   readyPage = page;
 
   addWidget(widget.FILL_RECT, {
@@ -2112,9 +2219,10 @@ function refreshActiveSetControls() {
   const loadingEquipment = isResting && pending ? pending.loadingEquipment : view.loadingEquipment;
   if (!set) return;
   const display = normalizeWorkoutDisplaySettings(accountSettings);
-  const weightDisplay = weightStepperDisplay(set.weight, view.unit,
-    plateLabelForSet(view, set, loadingEquipment, isResting),
-    display.showPlateBreakdown);
+  const weightDisplay = weightStepperDisplay(set.weight, view.unit, null, display.showPlateBreakdown);
+  // The plate label follows the weight alone: a reps or RPE tap, or a hidden breakdown, skips its work.
+  const shownWeight = liveWidgets['weight-value'];
+  const showsLabel = display.showPlateBreakdown && shownWeight && shownWeight.props.text !== weightDisplay.value;
 
   consumeControllerUiChange();
   const hasPurpleBezel = isPurpleRestRing({ isResting, rest: view.rest, hasRing: Boolean(liveWidgets.restBezel) });
@@ -2126,7 +2234,9 @@ function refreshActiveSetControls() {
       text: weightDisplay.value,
       color: hasPurpleBezel && pending?.changes.weight ? THEME.primaryLight : THEME.textPrimary,
     }),
-    ...(display.showPlateBreakdown ? [updateLiveWidget('weight-label', { text: weightDisplay.label })] : []),
+    ...(showsLabel ? [updateLiveWidget('weight-label', {
+      text: weightStepperDisplay(set.weight, view.unit, plateLabelForSet(view, set, loadingEquipment, isResting), true).label,
+    })] : []),
     updateLiveWidget('reps-value', {
       text: formatEditableSetValue(set.reps, set.isAmrap),
       color: hasPurpleBezel && pending?.changes.reps ? THEME.primaryLight : THEME.textPrimary,
@@ -2250,7 +2360,8 @@ function renderActiveSetScreen(view) {
   const totalSets = isResting && pending ? pending.totalSets : view.totalSets;
   const loadingEquipment = isResting && pending ? pending.loadingEquipment : view.loadingEquipment;
   const canSkipWarmup = Boolean(set?.isWarmup && (!view.timedSet || view.timedSet.phase === 'READY'));
-  const controls = extensionActiveSetLayout(set);
+  const controls = extensionActiveSetLayout(set, hiddenSteppers);
+  const rowYs = Object.fromEntries(controls.rows.map(({ key, y }) => [key, y]));
 
   if (isResting) {
     renderRestBezel(view.rest);
@@ -2340,57 +2451,57 @@ function renderActiveSetScreen(view) {
   }
 
   // Steppers
-  const weightDisplay = weightStepperDisplay(set?.weight, view.unit,
+  const weightDisplay = rowYs.weight === undefined ? null : weightStepperDisplay(set?.weight, view.unit,
     plateLabelForSet(view, set, loadingEquipment, isResting),
     normalizeWorkoutDisplaySettings(accountSettings).showPlateBreakdown);
-  renderStepper({
+  if (weightDisplay) renderStepper({
     key: 'weight',
-    y: px(controls.rows[0].y),
+    y: px(rowYs.weight),
     height: controls.rowHeight,
     label: weightDisplay.label,
     value: weightDisplay.value,
     valueColor: (hasPurpleBezel && pending?.changes.weight) ? THEME.primaryLight : THEME.textPrimary,
     onMinus: () => {
-      workoutController.adjustWeight(-1);
+      adjustSet('adjustWeight', -1);
       refreshActiveSetControls();
     },
     onPlus: () => {
-      workoutController.adjustWeight(1);
+      adjustSet('adjustWeight', 1);
       refreshActiveSetControls();
     },
   });
 
-  renderStepper({
+  if (rowYs.reps !== undefined) renderStepper({
     key: 'reps',
-    y: px(controls.rows[1].y),
+    y: px(rowYs.reps),
     height: controls.rowHeight,
     label: 'REPS',
     value: formatEditableSetValue(set?.reps, set?.isAmrap),
     valueColor: (hasPurpleBezel && pending?.changes.reps) ? THEME.primaryLight : THEME.textPrimary,
     onMinus: () => {
-      workoutController.adjustReps(-1);
+      adjustSet('adjustReps', -1);
       refreshActiveSetControls();
     },
     onPlus: () => {
-      workoutController.adjustReps(1);
+      adjustSet('adjustReps', 1);
       refreshActiveSetControls();
     },
   });
 
-  if (controls.showRpe) {
+  if (rowYs.rpe !== undefined) {
     renderStepper({
       key: 'rpe',
-      y: px(controls.rows[2].y),
+      y: px(rowYs.rpe),
       height: controls.rowHeight,
       label: 'RPE',
       value: formatEditableSetValue(set?.rpe, set?.logRpe),
       valueColor: (hasPurpleBezel && pending?.changes.rpe) ? THEME.primaryLight : THEME.textPrimary,
       onMinus: () => {
-        workoutController.adjustRpe(-0.5);
+        adjustSet('adjustRpe', -0.5);
         refreshActiveSetControls();
       },
       onPlus: () => {
-        workoutController.adjustRpe(0.5);
+        adjustSet('adjustRpe', 0.5);
         refreshActiveSetControls();
       },
     });
@@ -2463,7 +2574,7 @@ function renderPreparationImage(apiImageUrl, { fromFlashOnly = false } = {}) {
   // Returns whether the image owns the header corner. Prepare keeps it while the image loads, so Skip does
   // not jump; the set screen draws only an image already in flash and never asks the phone.
   if (!normalizeExerciseImages(accountSettings?.exerciseImages)) return false;
-  if (!memoryGovernor.allowsImageDecode()) return false;
+  if (!memoryGovernor.allowsImageDecode() || watchOptions.imagesInPrepare === 'false') return false;
   const imageUrl = exerciseDisplayImageUrl(apiImageUrl);
   if (!imageUrl) return false;
   if (!fromFlashOnly) {
@@ -2878,7 +2989,7 @@ function renderOverviewScreen(view) {
 
   const all = view.overviewExercises || [];
   const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages)
-    && memoryGovernor.allowsImageDecode();
+    && memoryGovernor.allowsImageDecode() && watchOptions.imagesInList !== 'false';
   const totalPages = Math.max(1, Math.ceil(all.length / OVERVIEW_PAGE_SIZE));
   if (overviewPage >= totalPages) overviewPage = totalPages - 1;
   if (overviewPage < 0) overviewPage = 0;
@@ -2969,8 +3080,10 @@ function renderOverviewScreen(view) {
     text_size: font('button'),
     click_func: () => {
       const previousWarning = syncWarning;
-      workoutController
-        .requestRefresh()
+      lifterRequestedSync = true;
+      const refresh = workoutController.requestRefresh();
+      lifterRequestedSync = false;
+      refresh
         .then((changed) => {
           updateSyncWarning();
           if (changed || previousWarning !== syncWarning) scheduleRenderUI();
@@ -3066,7 +3179,7 @@ function renderOverviewScreen(view) {
 function updateNotesImage() {
   if (!isNotesModalOpen) return;
   const enabled = normalizeExerciseImages(accountSettings?.exerciseImages)
-    && memoryGovernor.allowsImageDecode();
+    && memoryGovernor.allowsImageDecode() && watchOptions.imagesInInfo !== 'false';
   const image = enabled ? exerciseImages?.get(activeNotesImageUrl) : null;
   const pages = exerciseInfoPages(activeNotesContent, enabled, activeNotesImageUrl, image?.status);
   const imagePage = Boolean(pages[notesPage]?.image && notesPage === 0 && image?.status === 'ready');
@@ -3092,7 +3205,7 @@ function updateNotesImage() {
 
 function currentNotesPages() {
   const enabled = normalizeExerciseImages(accountSettings?.exerciseImages)
-    && memoryGovernor.allowsImageDecode();
+    && memoryGovernor.allowsImageDecode() && watchOptions.imagesInInfo !== 'false';
   return exerciseInfoPages(activeNotesContent, enabled,
     activeNotesImageUrl, enabled ? exerciseImages?.get(activeNotesImageUrl)?.status : 'unavailable');
 }
@@ -3525,6 +3638,8 @@ function renderUI() {
     return;
   }
   cancelScheduledRender();
+  flushStepperSave();
+  releaseHeldSteppers();
   if (clockTimer) startClock();
   workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.RENDER_START);
   consumeControllerUiChange();
@@ -3603,7 +3718,7 @@ function renderScreen() {
     if (isBusy) return renderLoadingScreen();
     // The day Home offers is the likeliest pick: its images reach the flash cache while the lifter
     // decides, instead of 2 to 3 s after the day opens. The image client keeps one transfer at a time.
-    if (defaultWorkoutPlan?.exercises && memoryGovernor.allowsImagePreload()) {
+    if (defaultWorkoutPlan?.exercises && memoryGovernor.allowsImagePreload() && watchOptions.imagePreload !== 'false') {
       exerciseImages?.preload(defaultWorkoutPlan.exercises.map((exercise) => exercise?.imageUrl));
     }
     return renderHomeScreen();
@@ -3626,7 +3741,7 @@ function renderScreen() {
   lastRenderedSecond = view.rest ? view.rest.remaining : view.elapsedSeconds;
   // The day's images fill the flash cache while the lifter is idle; a set under way or Amber+ memory stops it.
   const imagePreload = exerciseImagePreloadFor(view);
-  if (imagePreload?.pause || !memoryGovernor.allowsImagePreload()) {
+  if (imagePreload?.pause || !memoryGovernor.allowsImagePreload() || watchOptions.imagePreload === 'false') {
     exerciseImages?.pausePreload();
   } else if (imagePreload) {
     exerciseImages?.preload(imagePreload.urls);
@@ -3732,7 +3847,12 @@ function startInitialNetworkLoad() {
         }
 
         const currentIndex = suggestedProgramIndex(programs);
-        if (currentIndex === -1) {
+        // With no program marked current, the lifter who asked for it lands on the next workout's program
+        // instead of browsing the list.
+        const nextProgram = currentIndex === -1 && watchOptions.startOnNextWorkout === 'true' && defaultWorkoutPlan
+          ? programs.find((program) => program.id === defaultWorkoutPlan.programId)
+          : null;
+        if (currentIndex === -1 && !nextProgram) {
           isBusy = false;
           statusMessage = '';
           screen = EXTENSION_SCREENS.PROGRAMS;
@@ -3740,7 +3860,7 @@ function startInitialNetworkLoad() {
           return;
         }
 
-        loadOutline(programs[currentIndex], { nextScreen: EXTENSION_SCREENS.HOME, reply: outlineReply });
+        loadOutline(nextProgram || programs[currentIndex], { nextScreen: EXTENSION_SCREENS.HOME, reply: nextProgram ? null : outlineReply });
       });
     })
     .catch(handleInitialLoadFailure);
@@ -3798,15 +3918,16 @@ function loadDisplaySettings() {
     if (isTearingDown || generation !== lifecycleGeneration) return accountSettings;
     const diagnosticsWereEnabled = workoutDiagnostics.isEnabled();
     workoutDiagnostics.setEnabled(normalizeWorkoutDiagnosticsEnabled(settingsRes.payload?.workoutDiagnosticsEnabled));
-    if (workoutDiagnostics.isEnabled()) diagnosticsUpload.commit();
+    diagnosticsUpload.commit();
     if (!diagnosticsWereEnabled && workoutDiagnostics.isEnabled()) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.DIAGNOSTICS_ON);
     }
     const imagesWereEnabled = normalizeExerciseImages(accountSettings?.exerciseImages);
     const previousDisplay = normalizeWorkoutDisplaySettings(accountSettings);
     accountSettings = settingsRes.payload || {};
+    const optionsChanged = applyWatchOptions(accountSettings);
     const currentDisplay = normalizeWorkoutDisplaySettings(accountSettings);
-    const displayChanged = Object.keys(previousDisplay).some((key) => previousDisplay[key] !== currentDisplay[key]);
+    const displayChanged = optionsChanged || Object.keys(previousDisplay).some((key) => previousDisplay[key] !== currentDisplay[key]);
     exerciseImages?.setEnabled(normalizeExerciseImages(accountSettings.exerciseImages));
     if (isNotesModalOpen && imagesWereEnabled !== normalizeExerciseImages(accountSettings.exerciseImages)) {
       notesPage = 0;
@@ -4034,6 +4155,14 @@ function tick() {
         memoryProbe.probe('rest-end');
       }
     }
+    // One tick a second would sound the end up to a second late: the last second gets its own tick.
+    const msLeft = view.rest.endsAt - now;
+    if (restEndTimer === null && !view.rest.isPaused && msLeft > 0 && msLeft < TICK_SLOW_MS && clockInterval === TICK_SLOW_MS) {
+      restEndTimer = setTimeout(() => {
+        restEndTimer = null;
+        tick();
+      }, msLeft + 1);
+    }
   }
 
   updatePreparedRestVisuals(view);
@@ -4068,8 +4197,11 @@ function tick() {
   }
 }
 
+let restEndTimer = null;
+
 function startClock() {
   const interval = screen === EXTENSION_SCREENS.SESSION && workoutController?.state() === SESSION_STATES.REST
+    && watchOptions.smoothCountdown !== 'false'
     ? TICK_FAST_MS
     : TICK_SLOW_MS;
   if (clockTimer && clockInterval === interval) return;
@@ -4083,6 +4215,8 @@ function stopClock() {
     clearInterval(clockTimer);
     clockTimer = null;
   }
+  if (restEndTimer !== null) clearTimeout(restEndTimer);
+  restEndTimer = null;
   clockInterval = null;
 }
 
@@ -4210,6 +4344,7 @@ DataWidget(
       isPaused = true;
       lifecycleGeneration += 1;
       cancelScheduledRender();
+      cancelStepperSave();
       resetConnectionRetry();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PAUSE);
       console.log('[lifto-ext] data-widget onPause');
@@ -4233,6 +4368,7 @@ DataWidget(
       hasBuilt = false;
       lifecycleGeneration += 1;
       cancelScheduledRender();
+      cancelStepperSave();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.EXIT);
       workoutDiagnostics.cancel();
       resetConnectionRetry();
