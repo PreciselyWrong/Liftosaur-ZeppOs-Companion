@@ -12,14 +12,18 @@ import { MESSAGE_TYPES as T } from './protocol.js';
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasEntries = (workout) => isObject(workout) && Array.isArray(workout.entries);
 
+const isSnapshot = (payload) => payload.workout == null
+  || (hasEntries(payload.workout) && Number.isFinite(payload.workout.startTime));
+
 /** Reply kinds: each checks one reply payload (always an object). */
 export const REPLY_KINDS = {
   object: () => true,
   // A workout to start from, with its entries, or none.
   workout: (payload) => payload.workout == null || hasEntries(payload.workout),
   // Full snapshot of the running workout: entries plus the start time naming it, or none.
-  snapshot: (payload) => payload.workout == null
-    || (hasEntries(payload.workout) && Number.isFinite(payload.workout.startTime)),
+  snapshot: isSnapshot,
+  // Running workout poll: either an unchanged marker, or a snapshot.
+  current: (payload) => (payload.unchanged === true && payload.workout === undefined) || isSnapshot(payload),
   // Acknowledgement: the running workout's start time. A phone older than the watch during an
   // update may still add the entries; they are never adopted, and this phone never sends them.
   ack: (payload) => payload.workout === undefined
@@ -43,7 +47,7 @@ export const PROTOCOL_SCHEMA = {
     'startTime endTime intervals programId programVersion week day completedSets startedAt durationSeconds programName dayName'],
   [T.ABANDON_WORKOUT]: [T.ABANDON_WORKOUT_RESPONSE, 'abandoned', 'dayName startedAt abandonedAt'],
   [T.GET_WORKOUT_NEXT]: [T.WORKOUT_NEXT_DATA, 'workout', 'programId week dayInWeek'],
-  [T.GET_WORKOUT_CURRENT]: [T.WORKOUT_CURRENT_DATA, 'snapshot', ''],
+  [T.GET_WORKOUT_CURRENT]: [T.WORKOUT_CURRENT_DATA, 'current', 'signature startTime'],
   [T.START_WORKOUT]: [T.START_WORKOUT_DATA, 'snapshot', 'programId week dayInWeek startTime'],
   [T.SYNC_WORKOUT_SETS]: [T.SYNC_WORKOUT_SETS_RESULT, 'ack', 'sets'],
   [T.GET_SETTINGS]: [T.SETTINGS_DATA, 'object', 'diagnostics'],
