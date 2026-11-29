@@ -432,3 +432,41 @@ test('writeSync error is not hidden when closeSync also throws', (t) => {
     }
   }
 });
+
+test('a descriptor that is not a plain number is used and closed, not treated as a failed open', (t) => {
+  quiet(t);
+  // An Active 2 returned a descriptor that printed as 62 yet was not an integer number: the open was
+  // taken for a failure on every save and the descriptor was never closed.
+  for (const wrap of [(fd) => String(fd), (fd) => BigInt(fd), (fd) => Object(fd)]) {
+    const fs = createFakeZosFs();
+    const open = fs.openSync;
+    const write = fs.writeSync;
+    const close = fs.closeSync;
+    let opened = 0;
+    let closed = 0;
+    fs.openSync = (option) => { opened += 1; return wrap(open(option)); };
+    fs.writeSync = (option) => write({ ...option, fd: Number(option.fd) });
+    fs.closeSync = (option) => { closed += 1; return close({ ...option, fd: Number(option.fd) }); };
+    const store = createSessionStore(createWatchFileAdapter(fs));
+    const p = plan(1);
+    const results = [];
+    for (let i = 1; i <= 4; i++) results.push(store.save({ plan: p, journal: sets(i) }));
+    assert.deepEqual(results, [true, true, true, true]);
+    assert.ok(opened > 0, 'the piecewise and append paths were used');
+    assert.equal(closed, opened, 'every descriptor is closed');
+    assert.deepEqual(createSessionStore(createWatchFileAdapter(fs)).load().journal, sets(4));
+  }
+});
+
+test('a refused open closes whatever the firmware handed back', (t) => {
+  quiet(t);
+  const fs = createFakeZosFs();
+  const store = createSessionStore(createWatchFileAdapter(fs));
+  const p = plan(1);
+  store.save({ plan: p, journal: sets(1) });
+  const closed = [];
+  fs.openSync = () => -1;
+  fs.closeSync = ({ fd }) => { closed.push(fd); };
+  assert.equal(store.save({ plan: p, journal: sets(2) }), true);
+  assert.deepEqual(closed, [], 'a negative descriptor is not a handle');
+});

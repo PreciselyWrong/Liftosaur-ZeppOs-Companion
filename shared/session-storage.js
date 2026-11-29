@@ -258,8 +258,10 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
   };
   const withFd = (name, flag, fn) => {
     const fd = fs.openSync({ path: name, flag });
-    if (!Number.isInteger(fd) || fd < 0) {
-      const err = new Error(`open ${name} failed (fd=${String(fd)})`);
+    // An Active 2 hands back a descriptor that prints as a number without being one: judging it
+    // by its type refused every open and left the file open, one more descriptor per save.
+    if (fd == null || !(Number(fd) >= 0)) {
+      const err = new Error(`open ${name} failed (fd=${String(fd)} ${typeof fd})`);
       // No descriptor means nothing was written, which lets the caller write another way at once.
       err.openFailed = true;
       throw err;
