@@ -130,6 +130,7 @@ test('loadPlan configures session, default sync mode, and optionally clears or p
   let changeNotified = false;
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     onChange: () => {
       changeNotified = true;
@@ -163,6 +164,7 @@ test('guarantees critical local mutations persist to store before calling onChan
 
   let controller;
   controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     now: () => 1000,
     onChange: (view) => {
@@ -224,7 +226,7 @@ test('forced workout resume clears a native pause and persists before onChange',
     saved.push(snapshot.journal.length);
     return originalSave(snapshot);
   };
-  const controller = createWorkoutController({ store, now: () => clock });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => clock });
   controller.loadPlan(SAMPLE_PLAN);
   controller.startWorkout();
   clock = 5000;
@@ -241,6 +243,7 @@ test('forced workout resume clears a native pause and persists before onChange',
 test('local action methods modify session state, update journal, and expose helper getters', () => {
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => currentTime,
   });
 
@@ -299,6 +302,7 @@ test('updateSync patches and normalizes metadata then persists to store', () => 
   let notifyCount = 0;
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     onChange: () => {
       notifyCount += 1;
@@ -331,6 +335,7 @@ test('replaceFromServer preserves intervals, anchors navigation, and updates ses
   let currentTime = 1000;
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     now: () => currentTime,
   });
@@ -380,6 +385,7 @@ test('replaceFromServer preserves intervals, anchors navigation, and updates ses
 
 test('tracks preserved and active workout intervals accurately', () => {
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => 5000,
   });
 
@@ -400,6 +406,7 @@ test('clear resets store, session, plan, and directSync metadata', () => {
   let changed = false;
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     onChange: () => {
       changed = true;
@@ -452,7 +459,7 @@ test('restore recovers version 1 legacy snapshot', () => {
     })
   );
 
-  const controller = createWorkoutController({ store });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store });
   const result = controller.restore();
 
   assert.equal(result.success, true);
@@ -485,7 +492,7 @@ test('restore recovers version 2 direct snapshot with intent fields intact', () 
     sync: syncState,
   });
 
-  const controller = createWorkoutController({ store });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store });
   const result = controller.restore();
 
   assert.equal(result.success, true);
@@ -501,6 +508,7 @@ test('restore fails safely without clearing raw store when snapshot is missing o
   let loggedMessage = null;
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     logger: {
       log: (msg) => {
@@ -534,7 +542,7 @@ test('restore fails safely without clearing raw store when snapshot is missing o
   // The same for a session an older build stored.
   const legacy = legacySlot();
   legacy.value = JSON.stringify({ version: 2, plan: { exercises: null }, journal: [] });
-  const olderBuild = createWorkoutController({ store: createSessionStore(createMemoryStorageAdapter(), { legacy }) });
+  const olderBuild = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(createMemoryStorageAdapter(), { legacy }) });
   assert.equal(olderBuild.restore().success, false);
   assert.notEqual(legacy.value, null);
 });
@@ -612,7 +620,7 @@ const SAMPLE_SERVER_WORKOUT = {
 };
 
 test('adopting a matching snapshot preserves local details and equipment for adjusted plates', () => {
-  const controller = createWorkoutController({ now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => 1000 });
   const plan = {
     ...SAMPLE_DIRECT_PLAN,
     exercises: SAMPLE_DIRECT_PLAN.exercises.map((exercise, index) => index === 1
@@ -693,6 +701,7 @@ test('local set persists before the first transport call', async () => {
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -722,7 +731,7 @@ test('a start-time-only set sync reply keeps the plan through rest and the next 
     })
   );
 
-  const controller = createWorkoutController({ store, request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => 1000 });
   controller.loadPlan(SAMPLE_DIRECT_PLAN, { persist: true });
   controller.startWorkout();
   await controller.ensureStarted();
@@ -758,6 +767,7 @@ test('concurrent drains share one promise and acknowledge only confirmed batch l
   );
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -807,7 +817,7 @@ test('rapid exercise changes append writes behind the in-flight batch without co
     new Promise((resolve) => syncResolvers.push(resolve))
   );
 
-  const controller = createWorkoutController({ request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, request: transport.request, now: () => 1000 });
   controller.loadPlan(plan);
   controller.startWorkout();
   await controller.ensureStarted();
@@ -846,7 +856,7 @@ test('a set response from a replaced session cannot mutate the new session', asy
     new Promise((resolve) => { resolveSync = resolve; })
   );
 
-  const controller = createWorkoutController({ request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, request: transport.request, now: () => 1000 });
   controller.loadPlan(SAMPLE_DIRECT_PLAN);
   controller.startWorkout();
   await controller.ensureStarted();
@@ -884,6 +894,7 @@ test('retryable transport failure preserves queue and returns pending status', a
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -918,6 +929,7 @@ test('non-retryable failure creates explicit conflict', async () => {
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -953,6 +965,7 @@ test('poll cannot adopt after a local write started later', async () => {
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -985,6 +998,7 @@ test('poll/adoption never replaces pending writes', async () => {
   const transport = createFakeTransport();
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1030,6 +1044,7 @@ test('REST snapshot defers and applies only on next set', async () => {
   );
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1072,6 +1087,7 @@ test('start-time mismatch is conflict', async () => {
   );
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1103,6 +1119,7 @@ test('finish drains then sends exact times/intervals then clears persistence onl
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -1150,6 +1167,7 @@ test('failed finish keeps snapshot and finish intent', async () => {
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1179,6 +1197,7 @@ test('missing remote workout sets remote-missing without clearing', async () => 
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -1212,6 +1231,7 @@ test('discard persists intent before request and clears only on confirmed or no_
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1227,6 +1247,7 @@ test('discard persists intent before request and clears only on confirmed or no_
   assert.equal(controller.plan(), null);
 
   const controller2 = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: () => {
       const err = new Error('No active workout');
@@ -1246,7 +1267,7 @@ test('discard persists intent before request and clears only on confirmed or no_
 test('discard without transport preserves the local session and intent', async () => {
   const adapter = createMemoryStorageAdapter();
   const store = createSessionStore(adapter);
-  const controller = createWorkoutController({ store, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
 
   controller.loadPlan(SAMPLE_DIRECT_PLAN, { persist: true });
   controller.startWorkout();
@@ -1275,6 +1296,7 @@ test('concurrent discard requests share one remote write', async () => {
     });
   });
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1328,6 +1350,7 @@ test('restored finish/discard intents can be resumed by a renderer', async () =>
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 6000,
@@ -1364,6 +1387,7 @@ test('retryPendingWrites drains durable unacknowledged direct set writes after n
   });
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => 1000,
@@ -1422,6 +1446,7 @@ test('REST issues one passive GET after 120 seconds without increasing the caden
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -1477,6 +1502,7 @@ test('nextSet from REST schedules/executes one checkpoint GET when eligible with
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -1521,6 +1547,7 @@ test('ACTIVE_SET issues safety GET at 120 seconds', async () => {
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -1564,7 +1591,7 @@ test('startup binds live set IDs before the first set without needing Retry sync
     assert.equal(sets[0].setId, 'live-set-1');
     return Promise.resolve({ payload: {} });
   });
-  const controller = createWorkoutController({ store, request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
   controller.startWorkout();
   assert.equal(transport.calls[0].type, MESSAGE_TYPES.START_WORKOUT);
@@ -1585,7 +1612,7 @@ test('delayed startup rebinds queued sets durably without changing rest, edits o
   transport.on(MESSAGE_TYPES.START_WORKOUT, () => new Promise((resolve) => { resolveStart = resolve; }));
   transport.on(MESSAGE_TYPES.SYNC_WORKOUT_SETS, () => new Promise((resolve) => { resolveSets = resolve; }));
   let time = 1000;
-  const controller = createWorkoutController({ store, request: transport.request, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => time });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
   controller.startWorkout();
   controller.adjustWeight(2);
@@ -1615,7 +1642,7 @@ test('delayed startup rebinds queued sets durably without changing rest, edits o
   assert.deepEqual(controller.getIntervals(), intervals);
   assert.equal(controller.sync().acknowledgedSetCount, 0);
   assert.deepEqual(controller.getWorkoutSetWrites().map(({ setId }) => setId), ['live-set-1', 'live-set-3']);
-  const restored = createWorkoutController({ store, now: () => time });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   assert.equal(restored.restore().success, true);
   assert.deepEqual(restored.getWorkoutSetWrites(), controller.getWorkoutSetWrites());
   assert.deepEqual(restored.view(), controller.view());
@@ -1628,7 +1655,7 @@ test('startup refuses a different day without losing queued sets or sending them
   const transport = createFakeTransport();
   let resolveStart;
   transport.on(MESSAGE_TYPES.START_WORKOUT, () => new Promise((resolve) => { resolveStart = resolve; }));
-  const controller = createWorkoutController({ request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, request: transport.request, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
   controller.startWorkout();
   controller.completeSet();
@@ -1656,7 +1683,7 @@ test('startup preserves the local journal when the live structure is unsafe to m
     const transport = createFakeTransport();
     let resolveStart;
     transport.on(MESSAGE_TYPES.START_WORKOUT, () => new Promise((resolve) => { resolveStart = resolve; }));
-    const controller = createWorkoutController({ store, request: transport.request, now: () => 1000 });
+    const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => 1000 });
     controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
     controller.startWorkout();
     controller.completeSet();
@@ -1680,7 +1707,7 @@ test('startup rebinds warmups and repeated entry IDs by their validated position
   preview.entries[2].sets.forEach((set) => { set.setId = `repeat-${set.setId}`; });
   preview.entries[0].warmupSets = [{ index: 0, setId: 'warmup', weight: '20kg', reps: 10, timer: 30, isWarmup: true }];
   const store = createSessionStore(createMemoryStorageAdapter());
-  const offline = createWorkoutController({ store, now: () => 1000 });
+  const offline = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   offline.loadPlan(workoutToDayPlan(preview));
   offline.startWorkout();
   offline.completeSet();
@@ -1693,7 +1720,7 @@ test('startup rebinds warmups and repeated entry IDs by their validated position
     for (const set of [...(entry.warmupSets || []), ...entry.sets]) set.setId = `live-${set.setId}`;
   }
   transport.on(MESSAGE_TYPES.START_WORKOUT, () => Promise.resolve({ payload: { workout: live } }));
-  const restored = createWorkoutController({ store, request: transport.request, now: () => 2000 });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => 2000 });
   assert.equal(restored.restore().success, true);
   await restored.retryPendingWrites();
   const sets = transport.calls.find(({ type }) => type === MESSAGE_TYPES.SYNC_WORKOUT_SETS).payload.sets;
@@ -1704,7 +1731,7 @@ test('startup rebinds warmups and repeated entry IDs by their validated position
 test('startup cannot confirm without a live workout response', async () => {
   const transport = createFakeTransport();
   transport.on(MESSAGE_TYPES.START_WORKOUT, () => Promise.resolve({ payload: {} }));
-  const controller = createWorkoutController({ request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, request: transport.request, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
   controller.startWorkout();
   await assert.rejects(controller.ensureStarted(), { code: 'INVALID_START_WORKOUT' });
@@ -1716,7 +1743,7 @@ test('a delayed startup response cannot rebind a replacement local session', asy
   const store = createSessionStore(createMemoryStorageAdapter());
   let resolveStart;
   transport.on(MESSAGE_TYPES.START_WORKOUT, () => new Promise((resolve) => { resolveStart = resolve; }));
-  const controller = createWorkoutController({ store, request: transport.request, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: transport.request, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT));
   controller.startWorkout();
   const pending = controller.ensureStarted();
@@ -1741,6 +1768,7 @@ function createAlwaysDueRefreshPolicy() {
 
 function directControllerOptions(overrides = {}) {
   return {
+    mapWorkout: workoutToDayPlan,
     refreshPolicy: createAlwaysDueRefreshPolicy(),
     ...overrides,
   };
@@ -1836,7 +1864,7 @@ test('snapshot adoption preserves edited current fields and refreshes untouched 
   assert.equal(controller.view().currentSet.rpe, 9);
   assert.equal(controller.plan().exercises[0].sets[1].targetWeight, 107.5);
 
-  const restored = createWorkoutController({ store, now: () => 2000 });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 2000 });
   assert.equal(restored.restore().success, true);
   assert.equal(restored.view().currentSet.weight, 105);
   assert.equal(restored.view().currentSet.reps, 6);
@@ -1848,7 +1876,7 @@ test('snapshot adoption uses server values for untouched fields and a different 
   refreshed.entries[0].sets[0].weight = '110kg';
   refreshed.entries[0].sets[0].reps = 8;
   refreshed.entries[0].sets[0].rpe = 7;
-  const controller = createWorkoutController({ now: () => 2000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => 2000 });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT, { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true },
   });
@@ -1871,6 +1899,7 @@ test('successful set sync preserves edits made to the next active set', async ()
   workout.entries[0].sets[0].timer = 0;
   let resolveSync;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => 2000,
     request: (type) => {
       assert.equal(type, MESSAGE_TYPES.SYNC_WORKOUT_SETS);
@@ -1903,7 +1932,7 @@ test('successful set sync preserves edits made to the next active set', async ()
 test('snapshot adoption preserves an open native pause across resume and restore', () => {
   const store = createSessionStore(createMemoryStorageAdapter());
   let time = 11000;
-  const controller = createWorkoutController({ store, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT, { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true },
     persist: true,
@@ -1915,7 +1944,7 @@ test('snapshot adoption preserves an open native pause across resume and restore
   assert.equal(controller.view().elapsedSeconds, 10);
   assert.deepEqual(controller.getIntervals(), [[1000, 11000]]);
 
-  const pausedRestore = createWorkoutController({ store, now: () => time });
+  const pausedRestore = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   assert.equal(pausedRestore.restore().success, true);
   assert.equal(pausedRestore.view().elapsedSeconds, 10);
   assert.deepEqual(pausedRestore.getIntervals(), [[1000, 11000]]);
@@ -1930,7 +1959,7 @@ test('snapshot adoption preserves an open native pause across resume and restore
 test('snapshot adoption preserves a closed native pause across restore', () => {
   const store = createSessionStore(createMemoryStorageAdapter());
   let time = 11000;
-  const controller = createWorkoutController({ store, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT, { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true },
     persist: true,
@@ -1944,7 +1973,7 @@ test('snapshot adoption preserves a closed native pause across restore', () => {
   assert.equal(controller.view().elapsedSeconds, 20);
   assert.deepEqual(controller.getIntervals(), [[1000, 11000], [21000, 31000]]);
 
-  const restored = createWorkoutController({ store, now: () => time });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   assert.equal(restored.restore().success, true);
   assert.equal(restored.view().elapsedSeconds, 20);
   assert.deepEqual(restored.getIntervals(), [[1000, 11000], [21000, 31000]]);
@@ -1953,7 +1982,7 @@ test('snapshot adoption preserves a closed native pause across restore', () => {
 test('snapshot adoption preserves overlapping manual rest and native pauses', () => {
   const workout = structuredClone(SAMPLE_SERVER_WORKOUT);
   let time = 2000;
-  const controller = createWorkoutController({ now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => time });
   controller.loadPlan(workoutToDayPlan(workout, { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true },
   });
@@ -1979,7 +2008,7 @@ test('snapshot adoption preserves overlapping manual rest and native pauses', ()
 
 test('adopting a different workout does not carry edits, pauses, or intervals', () => {
   let time = 11000;
-  const controller = createWorkoutController({ now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => time });
   controller.loadPlan(workoutToDayPlan(SAMPLE_SERVER_WORKOUT, { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true },
   });
@@ -2025,6 +2054,7 @@ test('ending prepared superset rest retains the displayed set across deferred sy
     transport.on(MESSAGE_TYPES.GET_WORKOUT_CURRENT, () => Promise.resolve({ payload: { workout: acknowledged } }));
     const store = createSessionStore(createMemoryStorageAdapter());
     const controller = createWorkoutController({
+      mapWorkout: workoutToDayPlan,
       store, request: transport.request, now: () => now, refreshPolicy: OPEN_REFRESH_POLICY,
     });
     controller.loadPlan(workoutToDayPlan(workout));
@@ -2046,7 +2076,7 @@ test('ending prepared superset rest retains the displayed set across deferred sy
     assert.equal(controller.view().rest.remaining, 0);
     controller.nextSet();
     for (const view of [controller.view(), (() => {
-      const restored = createWorkoutController({ store, now: () => now });
+      const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => now });
       assert.equal(restored.restore().success, true);
       return restored.view();
     })()]) {
@@ -2066,7 +2096,7 @@ test('same-workout adoption and restore preserve locally skipped warmups', () =>
     { index: 1, setId: 'warmup-2', weight: '40kg', reps: 5, timer: 60, isWarmup: true },
   ];
   const store = createSessionStore(createMemoryStorageAdapter());
-  const controller = createWorkoutController({ store, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(workout, { isCurrent: true }));
 
   controller.skipWarmup();
@@ -2078,7 +2108,7 @@ test('same-workout adoption and restore preserve locally skipped warmups', () =>
   assert.equal(controller.view().currentSet.setId, 'warmup-2');
   assert.equal(controller.view().overviewExercises[0].setsDots.length, 3);
 
-  const restored = createWorkoutController({ store, now: () => 1000 });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   assert.equal(restored.restore().success, true);
   assert.equal(restored.view().currentSet.setId, 'warmup-2');
   assert.equal(restored.view().overviewExercises[0].setsDots.length, 3);
@@ -2089,7 +2119,7 @@ test('superset adoption retains manual selection but never revives an unavailabl
   for (const change of ['unchanged', 'completed', 'removed', 'replaced', 'navigation-reset']) {
     const workout = structuredClone(SAMPLE_SERVER_WORKOUT);
     workout.entries.forEach(entry => { entry.superset = 'A'; });
-    const controller = createWorkoutController({ now: () => 1000 });
+    const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => 1000 });
     controller.loadPlan(workoutToDayPlan(workout, { isCurrent: true }));
     controller.selectExercise(1);
     controller.adjustWeight(1);
@@ -2110,7 +2140,7 @@ test('superset adoption retains manual selection but never revives an unavailabl
 
 test('controller preserves selected pending exercise during rest across persistence and restore', () => {
   const store = createSessionStore(createMemoryStorageAdapter());
-  const controller = createWorkoutController({ store, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   controller.loadPlan(SAMPLE_DIRECT_PLAN, { persist: true });
   controller.startWorkout();
   controller.completeSet(); // enters REST
@@ -2122,7 +2152,7 @@ test('controller preserves selected pending exercise during rest across persiste
 
   controller.adjustWeight(1); // edits pending set
 
-  const restored = createWorkoutController({ store, now: () => 1000 });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   assert.equal(restored.restore().success, true);
   assert.equal(restored.view().state, SESSION_STATES.REST);
   assert.equal(restored.view().pending.exerciseName, 'Bench Press');
@@ -2147,6 +2177,7 @@ test('deferred server snapshot during rest does not reset rest or undo selection
 
   let currentTime = 1000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: transport.request,
     now: () => currentTime,
@@ -2196,7 +2227,7 @@ test('coalesceIntervals merges overlapping and adjacent activity spans', () => {
 
 test('a legacy session cleared after its save stays cleared through later taps', () => {
   const store = createSessionStore(createMemoryStorageAdapter());
-  const controller = createWorkoutController({ store, now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
   controller.loadPlan(SAMPLE_PLAN, { persist: true });
   controller.startWorkout();
   controller.completeSet();

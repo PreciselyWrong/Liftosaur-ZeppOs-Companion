@@ -158,7 +158,7 @@ test('view() returns identical content to unmemoized golden output across script
 test('view() memoizes identical revision and time bucket, and cheap accessors match view fields', () => {
   const plan = createScriptedPlan();
   let clock = 1000;
-  const controller = createWorkoutController({ now: () => clock });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock });
   controller.loadPlan(plan);
 
   assert.equal(controller.state(), SESSION_STATES.READY);
@@ -229,6 +229,7 @@ test('counting spy proves view build budgets: 0 on rate-gated poll, <=1 per rest
   const serverWorkout = createServerWorkout();
   const store = createSessionStore(createMemoryStorageAdapter());
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     now: () => clock,
     refreshPolicy: rateGatedPolicy,
@@ -309,6 +310,7 @@ test('deferred server change during rest applies synchronously on nextSet even w
 
   const store = createSessionStore(createMemoryStorageAdapter());
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     now: () => clock,
     refreshPolicy: openPolicy,
@@ -372,6 +374,7 @@ test('deferred server change applies synchronously on nextSet even while another
   };
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => 1000,
     refreshPolicy: openPolicy,
@@ -428,6 +431,7 @@ test('phone completing a set during watch rest is not shown again or overwritten
   };
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => 1000,
     refreshPolicy: openPolicy,
@@ -474,6 +478,7 @@ test('applyDeferredServerWorkout is synchronous and does not drop a set complete
   };
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => 1000,
     refreshPolicy: openPolicy,
@@ -533,6 +538,7 @@ test('server change reverted within the same rest clears deferral state', async 
   };
 
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => 1000,
     refreshPolicy: openPolicy,

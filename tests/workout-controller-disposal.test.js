@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createWorkoutController } from '../shared/workout-controller.js';
 import { createMemoryStorageAdapter, createSessionStore } from '../shared/session-storage.js';
 import { MESSAGE_TYPES } from '../shared/protocol.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 
 const plan = {
   source: 'WORKOUT_API', programId: 'program', dayName: 'Day', week: 1, dayInWeek: 1, unit: 'kg',
@@ -64,7 +65,7 @@ async function assertDisposed(operation, delayedType, outcome, setup = {}) {
   assert.deepEqual(effects(), before);
   assert.deepEqual(store.load(), persisted);
   assert.equal(calls.length, 1);
-  assert.equal(createWorkoutController({ store, now: () => 1000 }).restore().success, true);
+  assert.equal(createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 }).restore().success, true);
 }
 
 test('dispose makes delayed startup results inert and preserves the journal', async () => {

@@ -20,7 +20,7 @@ async function startDirectWorkout(shape, { time = () => 1_000_000, auto = true, 
   const link = createPhoneLink(cloud);
   link.setAuto(auto);
   const store = createSessionStore(createMemoryStorageAdapter());
-  const controller = createWorkoutController({ store, request: link.request, now: time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: time });
   const next = await link.phoneHandle(MESSAGE_TYPES.GET_WORKOUT_NEXT, {});
   controller.loadPlan(workoutToDayPlan(next.payload.workout), { clearStore: true });
   controller.startWorkout();
@@ -251,7 +251,7 @@ test('a native pause after the workout is saved does not bring it back on the ne
   controller.adjustWeight(1);
 
   assert.equal(store.load(), null);
-  const relaunched = createWorkoutController({ store, request: link.request, now: () => 2_000_000 });
+  const relaunched = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: () => 2_000_000 });
   assert.equal(relaunched.restore().success, false);
 });
 

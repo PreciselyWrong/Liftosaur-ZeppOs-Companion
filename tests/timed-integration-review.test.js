@@ -19,7 +19,7 @@ function fixture() {
   const store = createSessionStore({ read: disk.read, remove: disk.remove,
     write: (name, value) => { disk.write(name, value); writes++; },
     append: (name, value) => { disk.append(name, value); writes++; } });
-  const makeController = () => createWorkoutController({ store, now: () => clock });
+  const makeController = () => createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => clock });
   const controller = makeController();
   controller.loadPlan(workoutToDayPlan(workout(), { isCurrent: true }), {
     sync: { mode: 'DIRECT', startConfirmed: true }, persist: true,

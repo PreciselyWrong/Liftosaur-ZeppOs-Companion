@@ -65,7 +65,7 @@ function workout() {
 
 test('the controller reports when the session is not saved on the watch', () => {
   const primary = flakyWatchStorage();
-  const controller = createWorkoutController({ now: () => 1000, store: createSessionStore(primary) });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => 1000, store: createSessionStore(primary) });
   controller.loadPlan(workoutToDayPlan(workout()));
   controller.startWorkout();
   assert.equal(controller.isSaveFailing(), false);

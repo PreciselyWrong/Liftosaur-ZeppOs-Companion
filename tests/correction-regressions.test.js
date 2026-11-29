@@ -14,6 +14,7 @@ function fixture({ store = createSessionStore(createMemoryStorageAdapter()) } = 
   };
   const requests = [];
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => clock, store,
     request: async (type, payload) => {
       requests.push(type);
@@ -44,7 +45,7 @@ test('last local completion remains editable after two acknowledged snapshots an
   assert.equal(f.controller.canCorrectLastSet().allowed, true);
   const draft = f.controller.createLastSetDraft().draft;
   assert.equal(draft.setId, 'set-1');
-  const restored = createWorkoutController({ store: f.store, now: () => 3000 });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store: f.store, now: () => 3000 });
   assert.equal(restored.restore().success, true);
   assert.equal(restored.createLastSetDraft().draft?.setId, 'set-1');
 });

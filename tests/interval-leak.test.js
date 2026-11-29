@@ -32,6 +32,7 @@ function session({ sets = 30 } = {}) {
     return { payload: { workout: structuredClone(server) } };
   };
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => clock, store: createSessionStore(createMemoryStorageAdapter()), request, refreshPolicy: openPolicy,
   });
   controller.loadPlan(workoutToDayPlan(server), { sync: { mode: 'DIRECT' } });

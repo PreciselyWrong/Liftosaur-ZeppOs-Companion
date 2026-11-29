@@ -448,6 +448,7 @@ test('prepared active set UI matches contracts: no purple pill, > Start set coun
     },
     formatActiveSetProgress: () => 'SET 1/3',
     formatLoadoutLabel: () => '100 KG',
+    plateLabelForSet: () => '100 KG',
     formatEditableSetValue: (val) => String(val),
     truncate: (t) => t,
     supersetColor: () => 0xffffff,
@@ -696,7 +697,7 @@ test('a failed program request shows the phone connection screen, not an empty a
     beginRequest() {}, renderUI() {}, resetConnectionRetry() {}, logRecoverableError() {}, failRequest() {},
     loadDisplaySettings: () => Promise.resolve(),
     workoutController: { markAuthoritativeResponse() {} },
-    workoutToDayPlan: () => null,
+    planFromReply: () => null,
     isTemporaryPhoneError: (err) => err.code === 'TIMEOUT',
     scheduleConnectionRetry() { state.retries += 1; },
     send: (type) => {
@@ -726,7 +727,7 @@ test('a program list API failure still opens the next workout instead of Setup',
     loadOutline(program, options) { state.outlines.push({ program, options }); },
     loadDisplaySettings: () => Promise.resolve(),
     workoutController: { markAuthoritativeResponse() {} },
-    workoutToDayPlan: (workout) => ({ ...workout, unit: 'kg' }),
+    planFromReply: (reply) => (reply.workout ? { ...reply.workout, unit: 'kg' } : null),
     isTemporaryPhoneError: () => false,
     scheduleConnectionRetry() { state.retries += 1; },
     send: (type) => {
@@ -759,7 +760,7 @@ test('an outline failure during the first load leaves the loading screen for one
       renderUI() {}, resetConnectionRetry() {}, logRecoverableError() {},
       loadDisplaySettings: () => Promise.resolve(),
       workoutController: { markAuthoritativeResponse() {} },
-      workoutToDayPlan: () => null,
+        planFromReply: () => null,
       suggestedProgramIndex: (programs) => programs.findIndex((program) => program.isCurrent),
       isTemporaryPhoneError: (err) => err.message === 'Phone request timeout',
       scheduleConnectionRetry() { state.retries += 1; },
@@ -789,7 +790,7 @@ test('tapping Retry again while the first load is in flight starts no second loa
     let loads = 0;
     const state = {
       screen: 'SETUP', isBusy: false, statusMessage: '', errorMessage: '', connectionRetryTimer: null, connectionRetryAttempt: 0,
-      EXTENSION_SCREENS: {}, MESSAGE_TYPES: {}, PHONE_CONNECTING_MESSAGE: '', PHONE_CONNECTION_TITLE: '',
+      EXTENSION_SCREENS: {}, MESSAGE_TYPES: {}, planFromReply: () => null, PHONE_CONNECTING_MESSAGE: '', PHONE_CONNECTION_TITLE: '',
       widget: { FILL_RECT: 'rect', TEXT: 'text', BUTTON: 'button' }, align: {}, text_style: {}, THEME: {},
       px: (value) => value, font: () => 20, renderTitle() {}, renderUI() {}, clearTimeout() {},
       phoneConnectionMessage: () => '',

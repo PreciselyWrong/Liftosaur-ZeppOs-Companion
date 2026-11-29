@@ -131,6 +131,7 @@ function sendHarness(file, instanceKey) {
     MESSAGE_TYPES, workoutDiagnostics: diagnostics, WORKOUT_DIAGNOSTIC_CODES: CODES, phoneFailureReason,
     normalizeWorkoutDiagnosticsEnabled: value => value === true,
     createMessage: value => value,
+    withCompactAccept: (type, payload) => payload,
     withRequestTimeout: value => value,
     PHONE_REQUEST_TIMEOUT_MS: 1_000,
     Promise, Error,

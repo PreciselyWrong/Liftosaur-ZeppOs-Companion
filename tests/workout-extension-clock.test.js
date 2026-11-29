@@ -39,7 +39,7 @@ function createClockHarness(initialState = 'ACTIVE_SET') {
     nativePauseReconciler: { loseFocus() {} }, console: { log() {} },
     workoutController: {
       pollCurrent: () => Promise.resolve(false), requestRefresh: () => Promise.resolve(false),
-      advanceTimedSet() {}, view: () => view, sync: () => ({}), plan: () => ({}), persist() {},
+      advanceTimedSet() {}, view: () => view, state: () => view.state, sync: () => ({}), plan: () => ({}), persist() {},
     },
     setInterval(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
     clearInterval(id) { timers.delete(id); }, clearTimeout() {},

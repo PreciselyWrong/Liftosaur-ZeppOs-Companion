@@ -65,6 +65,7 @@ async function runAbuse(seed, { steps = 300, timed = false, zeroSets = false, ph
   const makeController = () => {
     const own = link;
     return createWorkoutController({
+      mapWorkout: workoutToDayPlan,
       store, request: (...args) => (files.dead ? new Promise(() => {}) : own.request(...args)), now: () => time,
     });
   };
@@ -350,7 +351,7 @@ test('a 50 exercise by 20 set workout syncs and saves every set over a flaky lin
   const link = createPhoneLink(cloud);
   const store = createSessionStore(createMemoryStorageAdapter());
   let time = 1_000_000;
-  const controller = createWorkoutController({ store, request: link.request, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: () => time });
   const next = await link.phoneHandle(MESSAGE_TYPES.GET_WORKOUT_NEXT, {});
   controller.loadPlan(workoutToDayPlan(next.payload.workout), { clearStore: true });
   controller.startWorkout();

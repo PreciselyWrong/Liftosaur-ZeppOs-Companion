@@ -33,7 +33,7 @@
  *                              //   exerciseId === 1 means same as entryId.
  *                              //   flags bit 0 (1): hasUpdateScript
  *   d?: Array,                 // optional details tuples parallel to x (omitted on
- *                              // unchanged-details refresh):
+ *                              // unchanged-details refresh; [] when no exercise has any):
  *                              //   [description, notes, exerciseNotes, historyNotes, imageUrl?]
  *                              //   imageUrl is present on decoded exercise iff tuple.length > 4
  * }
@@ -275,7 +275,8 @@ export function encodeCompactPlan(dayPlan, { includeDetails = true, rev = null }
   if (pl.length) out.pl = pl;
   if (pt.length) out.pt = pt;
   out.x = x;
-  if (includeDetails && d.some((item) => item !== 0)) out.d = d;
+  // An empty part still says the details were sent, so the watch can tell "none" from "left out".
+  if (includeDetails) out.d = d.some((item) => item !== 0) ? d : [];
   return out;
 }
 
@@ -312,12 +313,12 @@ function orNull(v) {
   return v == null ? null : v;
 }
 
-export function decodeCompactPlan(compact, { includePlateLabel = false } = {}) {
+export function decodeCompactPlan(compact, { includePlateLabel = false, units = null } = {}) {
   if (!compact || typeof compact !== 'object' || compact.v !== 1 || !Array.isArray(compact.x)) {
     return null;
   }
 
-  const planUnit = orNull(compact.u);
+  const planUnit = orNull(compact.u) ?? (units || null);
   const eqTable = compact.eq ? compact.eq.map((e) => decodeEquipment(e, planUnit)) : null;
   const enTable = compact.en || null;
   const plTable = compact.pl || null;
@@ -416,5 +417,52 @@ export function decodeCompactPlan(compact, { includePlateLabel = false } = {}) {
     unit: planUnit,
     source: compact.src || 'WORKOUT_API',
     exercises,
+  };
+}
+
+export const PHONE_UPDATE_REQUIRED_CODE = 'PHONE_UPDATE_REQUIRED';
+export const PHONE_UPDATE_REQUIRED_MESSAGE = 'Update Lifto on phone';
+
+export function createPhoneUpdateError() {
+  const err = new Error(PHONE_UPDATE_REQUIRED_MESSAGE);
+  err.code = PHONE_UPDATE_REQUIRED_CODE;
+  return err;
+}
+
+const COMPACT_REQUESTS = ['GET_WORKOUT_CURRENT', 'GET_WORKOUT_NEXT', 'START_WORKOUT'];
+
+// The opt-in lives in the transport, so the controller is the same for a phone that asks for raw workouts.
+export function withCompactAccept(type, payload) {
+  return COMPACT_REQUESTS.includes(type) ? { ...payload, accept: 1 } : payload;
+}
+
+export function createCompactPlanAdapter({ getUnits = null, includePlateLabel = true } = {}) {
+  return {
+    read(replyPayload) {
+      if (replyPayload && Object.prototype.hasOwnProperty.call(replyPayload, 'plan')) return replyPayload.plan;
+      // No workout is no workout in either form: the browse path must go on, an update is not needed.
+      if (replyPayload && replyPayload.workout === null) return null;
+      throw createPhoneUpdateError();
+    },
+    runnable(snapshot) {
+      return Boolean(snapshot && snapshot.v === 1 && Array.isArray(snapshot.x) && snapshot.x.length > 0);
+    },
+    startTime(snapshot) {
+      return snapshot && Number.isFinite(snapshot.t) ? snapshot.t : null;
+    },
+    programId(snapshot) {
+      return snapshot?.p ?? null;
+    },
+    // A plan sent without its details part can only borrow them from the plan the watch holds.
+    complete(snapshot) {
+      return Boolean(snapshot) && Array.isArray(snapshot.d);
+    },
+    signature(_replyPayload, snapshot) {
+      return typeof snapshot?.rev === 'string' && snapshot.rev ? snapshot.rev : null;
+    },
+    dayPlan(snapshot, options = {}) {
+      const units = (typeof getUnits === 'function' ? getUnits() : null) || options.units || null;
+      return decodeCompactPlan(snapshot, { includePlateLabel, units });
+    },
   };
 }

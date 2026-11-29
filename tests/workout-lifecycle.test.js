@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import { createWorkoutDiagnostics, phoneFailureReason, WORKOUT_DIAGNOSTIC_CODES } from '../shared/workout-diagnostics.js';
+import { withCompactAccept } from '../shared/compact-plan.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
 import { MESSAGE_TYPES } from '../shared/protocol.js';
 import { SESSION_STATES } from '../shared/workout-session.js';
@@ -210,6 +211,7 @@ test('late phone success or error cannot escape the destroyed settings page', as
     const reply = deferred();
     env.widgetInstance = { request: () => reply.promise };
     env.createMessage = value => value;
+    env.withCompactAccept = withCompactAccept;
     env.withRequestTimeout = value => value;
     vm.runInContext([extract('send'), extract('failRequest')].join('\n'), env);
     const request = env.loadDisplaySettings().catch(env.failRequest);
@@ -230,6 +232,7 @@ test('a late phone reply or timeout after destruction does not write diagnostics
     let fireTimeout = null;
     env.widgetInstance = { request: () => reply.promise };
     env.createMessage = value => value;
+    env.withCompactAccept = withCompactAccept;
     env.phoneFailureReason = phoneFailureReason;
     env.withRequestTimeout = (request, options) => withRequestTimeout(request, {
       ...options,

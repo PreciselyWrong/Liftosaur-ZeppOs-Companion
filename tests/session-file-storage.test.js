@@ -260,7 +260,7 @@ function sessionFrom0515() {
   const legacy = legacySlot(null);
   const files = { read: () => null, write() {}, append() {}, remove() {} };
   const store = createSessionStore(files, { legacy });
-  const controller = createWorkoutController({ store, now: () => 2000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 2000 });
   controller.loadPlan(workoutToDayPlan(apiWorkout()));
   controller.startWorkout();
   controller.completeSet();
@@ -279,14 +279,14 @@ test('a session stored by 0.5.15 restores, moves to the files once, and the old 
   const files = createRecordingFiles();
   const legacy = legacySlot(value);
 
-  const controller = createWorkoutController({ store: createSessionStore(files, { legacy }), now: () => 3000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(files, { legacy }), now: () => 3000 });
   assert.equal(controller.restore().success, true);
   assert.deepEqual(controller.getWorkoutSetWrites(), writes);
   assert.equal(legacy.value, null, 'converted on the first launch');
   assert.equal(legacy.removed, 1);
   assert.ok(files.ops.length > 0);
 
-  const relaunch = createWorkoutController({ store: createSessionStore(filesOver(files.disk), { legacy }), now: () => 4000 });
+  const relaunch = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(filesOver(files.disk), { legacy }), now: () => 4000 });
   assert.equal(relaunch.restore().success, true);
   assert.deepEqual(relaunch.getWorkoutSetWrites(), writes);
   assert.equal(legacy.removed, 1, 'converted once');
@@ -296,11 +296,12 @@ test('a dead watch at any point of the conversion still restores the 0.5.15 sess
   const { value, writes } = sessionFrom0515();
   const files = createRecordingFiles();
   const legacy = legacySlot(value);
-  createWorkoutController({ store: createSessionStore(files, { legacy }), now: () => 3000 }).restore();
+  createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(files, { legacy }), now: () => 3000 }).restore();
   for (let index = 0; index < files.ops.length; index++) {
     forEachCrash(files.ops, index, (disk) => {
       // The old value is removed after every file write, so it is still there.
       const relaunch = createWorkoutController({
+        mapWorkout: workoutToDayPlan,
         store: createSessionStore(filesOver(disk), { legacy: legacySlot(value) }), now: () => 4000,
       });
       assert.equal(relaunch.restore().success, true, `op ${index}`);
@@ -314,10 +315,10 @@ test('the 0.5.15 value stays when the new files cannot be read back', () => {
   const legacy = legacySlot(value);
   // Writes that report success but store nothing.
   const lossy = { read: () => null, write() {}, append() {}, remove() {} };
-  const controller = createWorkoutController({ store: createSessionStore(lossy, { legacy }), now: () => 3000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(lossy, { legacy }), now: () => 3000 });
   assert.equal(controller.restore().success, true);
   assert.equal(legacy.value, value);
-  const relaunch = createWorkoutController({ store: createSessionStore(lossy, { legacy }), now: () => 4000 });
+  const relaunch = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(lossy, { legacy }), now: () => 4000 });
   assert.equal(relaunch.restore().success, true);
   assert.deepEqual(relaunch.getWorkoutSetWrites(), writes);
 });
