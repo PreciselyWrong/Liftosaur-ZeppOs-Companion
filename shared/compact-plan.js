@@ -29,9 +29,14 @@
  *   pt?: Array,                // deduplicated set.plates arrays as flat [w, n, ...]
  *   x: Array,                  // exercise tuples (trailing nulls/0s trimmed):
  *                              //   [entryId, exerciseIdOr1, name, sets, warmupSets,
- *                              //    flags, enIdx, eqIdx, superset, promptedVars]
+ *                              //    flags, enIdx, eqIdx, superset, promptedVars, gridIdxs]
  *                              //   exerciseId === 1 means same as entryId.
  *                              //   flags bit 0 (1): hasUpdateScript
+ *   g?: Array,                 // plate label grids, one per (equipment, unit, step phase):
+ *                              //   [unitOr0, lo, step, idx[]]; weight lo + i * step has the label
+ *                              //   gl[idx[i]] (-1: none). See shared/plate-grid.js. Always sent
+ *                              //   with a full plan: the watch cannot borrow them from the plan it holds.
+ *   gl?: string[],             // deduplicated grid label strings
  *   d?: Array,                 // optional details tuples parallel to x (omitted on
  *                              // unchanged-details refresh; [] when no exercise has any):
  *                              //   [description, notes, exerciseNotes, historyNotes, imageUrl?]
@@ -54,6 +59,7 @@
  */
 
 import { formatLoadoutLabel } from './weight-rounding.js';
+import { buildPlateGrids } from './plate-grid.js';
 
 const F_AMRAP = 1;
 const F_LOG_RPE = 2;
@@ -220,7 +226,11 @@ export function encodeCompactPlan(dayPlan, { includeDetails = true, rev = null }
   const x = [];
   const d = [];
 
-  for (const ex of dayPlan.exercises || []) {
+  const exercises = dayPlan.exercises || [];
+  const eqKeys = exercises.map((ex) => (ex.loadingEquipment ? JSON.stringify(encodeEquipment(ex.loadingEquipment, planUnit)) : null));
+  const plateGrids = buildPlateGrids(exercises, eqKeys, planUnit);
+
+  for (const [exIndex, ex] of exercises.entries()) {
     const sets = (ex.sets || []).map((s, i) => encodeSet(s, i, false, ex.loadingEquipment));
     const warmups = (ex.warmupSets || []).map((s, i) => encodeSet(s, i, true, ex.loadingEquipment));
     const exFlags = ex.hasUpdateScript ? EX_UPDATE_SCRIPT : 0;
@@ -245,6 +255,7 @@ export function encodeCompactPlan(dayPlan, { includeDetails = true, rev = null }
       eqIdx,
       ex.supersetGroup ?? ex.supersetTag ?? null,
       ex.promptedVars ?? null,
+      plateGrids.refs[exIndex],
     ]);
     x.push(exTuple);
 
@@ -274,6 +285,10 @@ export function encodeCompactPlan(dayPlan, { includeDetails = true, rev = null }
   if (en.length) out.en = en;
   if (pl.length) out.pl = pl;
   if (pt.length) out.pt = pt;
+  if (plateGrids.grids.length) {
+    out.g = plateGrids.grids;
+    out.gl = plateGrids.labels;
+  }
   out.x = x;
   // An empty part still says the details were sent, so the watch can tell "none" from "left out".
   if (includeDetails) out.d = d.some((item) => item !== 0) ? d : [];
@@ -313,7 +328,7 @@ function orNull(v) {
   return v == null ? null : v;
 }
 
-export function decodeCompactPlan(compact, { includePlateLabel = false, units = null } = {}) {
+export function decodeCompactPlan(compact, { includePlateLabel = false, includePlateGrid = false, units = null } = {}) {
   if (!compact || typeof compact !== 'object' || compact.v !== 1 || !Array.isArray(compact.x)) {
     return null;
   }
@@ -403,10 +418,11 @@ export function decodeCompactPlan(compact, { includePlateLabel = false, units = 
       sets: setsRaw.map((s, idx) => decodeSet(s, idx, false)),
     };
     if (det && det.length > 4) ex.imageUrl = det[4];
+    if (includePlateGrid && e[10]) ex.plateGrids = e[10];
     return ex;
   });
 
-  return {
+  const plan = {
     programId: orNull(compact.p),
     programName: orNull(compact.pn),
     dayName: orNull(compact.dn),
@@ -418,6 +434,12 @@ export function decodeCompactPlan(compact, { includePlateLabel = false, units = 
     source: compact.src || 'WORKOUT_API',
     exercises,
   };
+  // Kept as received: the watch looks a weight up by index and never expands a grid.
+  if (includePlateGrid && compact.g) {
+    plan.plateGrids = compact.g;
+    plan.plateLabels = compact.gl;
+  }
+  return plan;
 }
 
 export const PHONE_UPDATE_REQUIRED_CODE = 'PHONE_UPDATE_REQUIRED';
@@ -436,7 +458,7 @@ export function withCompactAccept(type, payload) {
   return COMPACT_REQUESTS.includes(type) ? { ...payload, accept: 1 } : payload;
 }
 
-export function createCompactPlanAdapter({ getUnits = null, includePlateLabel = true } = {}) {
+export function createCompactPlanAdapter({ getUnits = null, includePlateLabel = true, includePlateGrid = true } = {}) {
   return {
     read(replyPayload) {
       if (replyPayload && Object.prototype.hasOwnProperty.call(replyPayload, 'plan')) return replyPayload.plan;
@@ -462,7 +484,7 @@ export function createCompactPlanAdapter({ getUnits = null, includePlateLabel = 
     },
     dayPlan(snapshot, options = {}) {
       const units = (typeof getUnits === 'function' ? getUnits() : null) || options.units || null;
-      return decodeCompactPlan(snapshot, { includePlateLabel, units });
+      return decodeCompactPlan(snapshot, { includePlateLabel, includePlateGrid, units });
     },
   };
 }

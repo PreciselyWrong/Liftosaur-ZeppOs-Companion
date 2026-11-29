@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { build } from 'esbuild';
 
+import { plateLabelFromGrid } from '../shared/plate-grid.js';
 import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 import { encodeCompactPlan, decodeCompactPlan } from '../shared/compact-plan.js';
 import { createWorkoutService, projectWorkout } from '../app-side/workout-service.js';
@@ -617,6 +618,20 @@ describe('Compact plan protocol & router contracts', () => {
     });
     assert.ok(Array.isArray(afterNote.payload.plan.d), 'notes edit must return full details');
     assert.equal(decodeCompactPlan(afterNote.payload.plan).exercises[0].notes, 'New cue: pause 2s');
+  });
+
+  test('every full plan reply carries the plate grids, also when the details are left out', async () => {
+    const { send } = setupPhone();
+    const next = await send(MESSAGE_TYPES.GET_WORKOUT_NEXT, { accept: 1 });
+    assert.ok(Array.isArray(next.payload.plan.g) && next.payload.plan.g.length > 0);
+    assert.ok(Array.isArray(next.payload.plan.gl));
+
+    const started = await send(MESSAGE_TYPES.START_WORKOUT, { accept: 1, startTime: 1_000_000 });
+    assert.equal(started.payload.plan.d, undefined);
+    assert.deepEqual(started.payload.plan.g, next.payload.plan.g);
+    const decoded = decodeCompactPlan(started.payload.plan, { includePlateGrid: true });
+    assert.equal(plateLabelFromGrid(decoded, decoded.exercises[0], 82.5, 'kg'), '1×20 + 1×10 + 1×1.25 KG');
+    assert.equal(plateLabelFromGrid(decoded, decoded.exercises[0], 83, 'kg'), undefined);
   });
 
   test('protocol schema validates compact replies and rejects malformed ones', () => {
