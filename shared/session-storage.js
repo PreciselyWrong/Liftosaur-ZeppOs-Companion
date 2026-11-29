@@ -40,14 +40,18 @@ const FORMAT = 3;
 // so a fold, about one journal, comes ever less often and every save costs the same over a long
 // workout. A launch replays at most about one journal of lines.
 const LOG_MIN = 6_000;
+const LOG_LOW_CAP = LOG_MIN * 3;
 const HEADER = /^([A-Z])(\d{1,9}):([0-9a-f]{8}):/;
 
-function hash32(text) {
-  let hash = 0x811c9dc5;
+function hash32Step(hash, text) {
   for (let index = 0; index < text.length; index++) {
     hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
   }
-  return hash >>> 0;
+  return hash;
+}
+
+function hash32(text) {
+  return hash32Step(0x811c9dc5, text) >>> 0;
 }
 
 function checksum(text) {
@@ -64,6 +68,96 @@ const ascii = (json) => (HAS_NON_ASCII.test(json)
 
 function encode(tag, body, sum = checksum(body)) {
   return `${tag}${body.length}:${sum}:${body}`;
+}
+
+function bufferedEmitter(emit, limit = 2048) {
+  let buf = '';
+  const push = (piece) => {
+    if (!piece) return;
+    if (buf.length + piece.length > limit && buf.length > 0) {
+      emit(buf);
+      buf = '';
+    }
+    if (piece.length >= limit) emit(piece);
+    else buf += piece;
+  };
+  push.flush = () => {
+    if (buf.length > 0) {
+      emit(buf);
+      buf = '';
+    }
+  };
+  return push;
+}
+
+function resolveJson(value, key) {
+  return value !== null && typeof value === 'object' && typeof value.toJSON === 'function'
+    ? value.toJSON(key)
+    : value;
+}
+
+// Serializes a value in bounded ASCII pieces so large plans never allocate a whole-plan string.
+function emitJsonValue(value, emit, maxChunk) {
+  if (value === null || typeof value === 'boolean') {
+    emit(String(value));
+    return;
+  }
+  if (typeof value === 'number') {
+    emit(Number.isFinite(value) ? String(value) : 'null');
+    return;
+  }
+  if (typeof value === 'string') {
+    if (value.length <= maxChunk) {
+      emit(ascii(JSON.stringify(value)));
+      return;
+    }
+    emit('"');
+    let i = 0;
+    while (i < value.length) {
+      let end = Math.min(i + maxChunk, value.length);
+      if (end < value.length) {
+        const code = value.charCodeAt(end - 1);
+        if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+      }
+      emit(ascii(JSON.stringify(value.slice(i, end)).slice(1, -1)));
+      i = end;
+    }
+    emit('"');
+    return;
+  }
+  if (Array.isArray(value)) {
+    emit('[');
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) emit(',');
+      const item = resolveJson(value[i], String(i));
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol') {
+        emit('null');
+      } else {
+        emitJsonValue(item, emit, maxChunk);
+      }
+    }
+    emit(']');
+    return;
+  }
+  if (typeof value === 'object') {
+    emit('{');
+    let first = true;
+    for (const propKey of Object.keys(value)) {
+      const prop = resolveJson(value[propKey], propKey);
+      if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') continue;
+      if (!first) emit(',');
+      first = false;
+      emit(`${ascii(JSON.stringify(propKey))}:`);
+      emitJsonValue(prop, emit, maxChunk);
+    }
+    emit('}');
+    return;
+  }
+  emit('null');
+}
+
+function emitJson(value, emit, maxChunk = 512) {
+  emitJsonValue(resolveJson(value, ''), emit, maxChunk);
 }
 
 /** The checked body of a stored text, or null when it is torn, corrupted or another kind of text. */
@@ -162,6 +256,23 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
     write();
     if (typeof onWrite === 'function') onWrite(Date.now() - startedAt, bytes);
   };
+  const withFd = (name, flag, fn) => {
+    const fd = fs.openSync({ path: name, flag });
+    if (!Number.isInteger(fd) || fd < 0) throw new Error(`open ${name} failed (fd=${String(fd)})`);
+    let writeErr = null;
+    try {
+      fn(fd);
+    } catch (err) {
+      writeErr = err;
+    } finally {
+      try {
+        fs.closeSync({ fd });
+      } catch (closeErr) {
+        if (!writeErr) throw closeErr;
+      }
+    }
+    if (writeErr) throw writeErr;
+  };
   return {
     read(name) {
       // Read first: a stat that wrongly says a file is gone must not hide its content.
@@ -189,18 +300,36 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
         sizes.set(name, data.length);
       });
     },
+    writeChunks(name, emit, totalLength) {
+      timed(totalLength, () => {
+        sizes.delete(name);
+        // Removing any older file first ensures sizeOf(name) === totalLength proves all bytes landed without reading back.
+        if (sizeOf(name) !== null) {
+          fs.rmSync({ path: name });
+          if (sizeOf(name) !== null) throw new Error(`remove ${name} before write failed`);
+        }
+        let pos = 0;
+        withFd(name, fs.O_WRONLY | fs.O_CREAT | fs.O_TRUNC, (fd) => {
+          emit((chunk) => {
+            if (!chunk.length) return;
+            fs.writeSync({ fd, buffer: asciiBuffer(chunk), options: { position: pos } });
+            pos += chunk.length;
+          });
+        });
+        if (pos !== totalLength || sizeOf(name) !== totalLength) {
+          throw new Error(`write to ${name} did not land`);
+        }
+        sizes.set(name, totalLength);
+      });
+    },
     append(name, data) {
       timed(data.length, () => {
         const start = sizes.has(name) ? sizes.get(name) : (sizeOf(name) ?? 0);
         sizes.delete(name);
-        const fd = fs.openSync({ path: name, flag: fs.O_WRONLY | fs.O_CREAT | fs.O_APPEND });
-        if (!Number.isInteger(fd) || fd < 0) throw new Error(`open ${name} failed (fd=${String(fd)})`);
-        try {
+        withFd(name, fs.O_WRONLY | fs.O_CREAT | fs.O_APPEND, (fd) => {
           // The position lands the line at the end even where O_APPEND is not honoured.
           fs.writeSync({ fd, buffer: asciiBuffer(data), options: { position: start } });
-        } finally {
-          fs.closeSync({ fd });
-        }
+        });
         if (sizeOf(name) !== start + data.length) throw new Error(`append to ${name} did not land`);
         sizes.set(name, start + data.length);
       });
@@ -246,7 +375,7 @@ const rawSum = (raw) => checksum(typeof raw === 'string' ? raw : JSON.stringify(
  * null for a missing file, and throws or returns a non-string for one that exists but did not read.
  * `legacy`: `{read(), remove()}`, the LocalStorage value older builds wrote.
  */
-export function createSessionStore(files, { legacy = null, prefix = 'lifto-session' } = {}) {
+export function createSessionStore(files, { legacy = null, prefix = 'lifto-session', isMemoryLow = () => false } = {}) {
   const names = {
     state: [`${prefix}-a.dat`, `${prefix}-b.dat`],
     plan: [`${prefix}-plan-a.dat`, `${prefix}-plan-b.dat`],
@@ -345,7 +474,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       for (let i = 0; i < value.j.length; i++) {
         const event = value.j[i];
         const text = JSON.stringify(event);
-        baseSize += text.length + (i > 0 ? 1 : 0);
+        baseSize += ascii(text).length + (i > 0 ? 1 : 0);
         hashes.push(hash32(text) | 0);
         if (journal) journal.push(event);
       }
@@ -472,39 +601,98 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     const known = disk.session && disk.session.plan === plan ? disk.session : null;
     const seq = Math.max(disk.maxSeq, lastSeq) + 1;
     lastSeq = seq;
-    const journalText = JSON.stringify(journal);
-    const baseSize = Math.max(0, journalText.length - 2);
-    const prefix = known
-      ? `{"v":${FORMAT},"seq":${seq},"p":${known.planSeq},"ph":"${known.planSum}"`
-      : `{"v":${FORMAT},"seq":${seq},"plan":${JSON.stringify(plan)}`;
-    let body = ascii(
-      `${prefix},"j":${journalText},"s":${syncText(sync)},"t":${startedAt}`
-      + `${legacySeen ? `,"l":"${legacySeen.sum}"` : ''}}`
-    );
-    const sum = checksum(body);
-    const encoded = encode(known ? 'S' : 'P', body, sum);
-    body = null;
+    let journalLen = 0;
+    const emitStateBody = (rawEmit, countJournal = false) => {
+      const emit = bufferedEmitter(rawEmit, 2048);
+      if (known) {
+        emit(`{"v":${FORMAT},"seq":${seq},"p":${known.planSeq},"ph":"${known.planSum}"`);
+      } else {
+        emit(`{"v":${FORMAT},"seq":${seq},"plan":`);
+        emitJson(plan, emit, 512);
+      }
+      emit(',"j":');
+      if (countJournal) {
+        emitJson(journal, (piece) => {
+          journalLen += piece.length;
+          emit(piece);
+        }, 512);
+      } else {
+        emitJson(journal, emit, 512);
+      }
+      emit(',"s":');
+      emit(ascii(syncText(sync)));
+      emit(`,"t":${startedAt}`);
+      if (legacySeen) emit(`,"l":"${legacySeen.sum}"`);
+      emit('}');
+      emit.flush();
+    };
+    let bodyLen = 0;
+    let hash = 0x811c9dc5;
     const stateSeqs = [...disk.stateSeqs];
     let planSlot = disk.planSlot;
+    let targetName;
     let newest;
     let planCopy;
     if (known) {
       const slot = freeStateSlot(disk);
-      files.write(names.state[slot], encoded);
+      targetName = names.state[slot];
       stateSeqs[slot] = seq;
       newest = { kind: 'S', slot };
       planCopy = { planSeq: known.planSeq, planSum: known.planSum };
     } else {
       planSlot = disk.planSlot === null ? 0 : 1 - disk.planSlot;
-      files.write(names.plan[planSlot], encoded);
+      targetName = names.plan[planSlot];
       newest = { kind: 'P', slot: planSlot };
-      planCopy = { planSeq: seq, planSum: sum };
+      planCopy = { planSeq: seq };
+    }
+    let sum;
+    let baseSize;
+    // Folds (known) empty the log on success and hold only the journal, so keep single-shot write
+    // (no multi-chunk hole risk, no openSync). Plan copies (!known) are ~20-30 KB and never discard
+    // older data on success, so write them in chunks and fall back to writeFileSync if that fails.
+    let usedChunks = false;
+    if (!known && typeof files.writeChunks === 'function') {
+      emitStateBody((piece) => {
+        bodyLen += piece.length;
+        hash = hash32Step(hash, piece);
+      }, true);
+      sum = (hash >>> 0).toString(16).padStart(8, '0');
+      const header = `P${bodyLen}:${sum}:`;
+      baseSize = Math.max(0, journalLen - 2);
+      try {
+        files.writeChunks(targetName, (writePiece) => {
+          writePiece(header);
+          emitStateBody(writePiece);
+        }, header.length + bodyLen);
+        usedChunks = true;
+      } catch {
+        const chunks = [header];
+        emitStateBody((piece) => {
+          if (piece) chunks.push(piece);
+        });
+        files.write(targetName, chunks.join(''));
+      }
+    } else {
+      const chunks = [''];
+      emitStateBody((piece) => {
+        if (!piece) return;
+        bodyLen += piece.length;
+        hash = hash32Step(hash, piece);
+        chunks.push(piece);
+      }, true);
+      sum = (hash >>> 0).toString(16).padStart(8, '0');
+      chunks[0] = `${known ? 'S' : 'P'}${bodyLen}:${sum}:`;
+      baseSize = Math.max(0, journalLen - 2);
+      files.write(targetName, chunks.join(''));
+    }
+    if (!known) {
+      planCopy.planSum = sum;
       knownPlan = { ref: plan, seq, sum };
     }
-    // Lines name the copy they extend, so older lines may stay: a plan change, one write, empties
-    // the log only when it is half full; a fold empties it.
+    // Lines name the copy they extend, so older lines may stay: a fold empties the log; a single-shot
+    // plan change empties it when half full, while a chunked plan write leaves older data intact.
     let logLength = disk.logLength;
-    if (logLength > 0 && (known || logLength > LOG_MIN / 2)) {
+    if (logLength > 0 && (known || (!usedChunks && logLength > LOG_MIN / 2))) {
       files.write(names.log, '');
       logLength = 0;
     }
@@ -581,7 +769,9 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
           `{"b":${current.seq},"h":"${current.sum}","i":${current.logIndex},"k":${keep},"a":[${added.join(',')}]`
           + `${syncFields}${startChanged ? `,"t":${startedText}` : ''}}`
         ))}`;
-        if (disk.logLength + line.length <= Math.max(LOG_MIN, current.baseSize)) {
+        const lowMemory = typeof isMemoryLow === 'function' && isMemoryLow();
+        const logLimit = Math.max(lowMemory ? LOG_LOW_CAP : LOG_MIN, current.baseSize);
+        if (disk.logLength + line.length <= logLimit) {
           files.append(names.log, line);
           disk.logLength += line.length;
           current.hashes.length = keep;
