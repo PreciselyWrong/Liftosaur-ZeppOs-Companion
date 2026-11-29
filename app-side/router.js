@@ -9,7 +9,32 @@
 import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply, workoutSignature } from '../shared/protocol.js';
 import { isValidReply } from '../shared/protocol-schema.js';
 import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
+import { encodeCompactPlan } from '../shared/compact-plan.js';
 import { projectWorkout } from './workout-service.js';
+
+function stripAccept(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { compact: false, clean: payload };
+  }
+  const compact = payload.accept === 1;
+  if (!Object.prototype.hasOwnProperty.call(payload, 'accept')) {
+    return { compact, clean: payload };
+  }
+  const clean = { ...payload };
+  delete clean.accept;
+  return { compact, clean: Object.keys(clean).length ? clean : undefined };
+}
+
+function compactFallback(result, isCurrent, incomingSig) {
+  if (!result || result.plan !== undefined || result.unchanged === true) return result;
+  if (!result.workout) return { plan: null };
+  const plan = encodeCompactPlan(workoutToDayPlan(result.workout, { isCurrent }));
+  const rev = workoutSignature(plan);
+  if (typeof incomingSig === 'string' && incomingSig === rev) return { unchanged: true };
+  plan.rev = rev;
+  return { plan };
+}
 
 function validateSelection(payload, checkStartTime) {
   if (payload === undefined || payload === null) return null;
@@ -117,7 +142,10 @@ export function createSideRouter({ programService = null, workoutService = null,
           try {
             const invalid = validateSelection(rawMessage.payload, false);
             if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
-            const result = await workoutService.getNextWorkout(rawMessage.payload || undefined);
+            const { compact, clean } = stripAccept(rawMessage.payload);
+            const result = compact
+              ? compactFallback(await workoutService.getNextWorkout(clean, { compact: true }), false, null)
+              : await workoutService.getNextWorkout(rawMessage.payload || undefined);
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_NEXT_DATA, result);
           } catch (err) {
             return apiFailure(rawMessage, err);
@@ -128,16 +156,22 @@ export function createSideRouter({ programService = null, workoutService = null,
           try {
             const p = rawMessage.payload;
             const isObj = p !== null && typeof p === 'object' && !Array.isArray(p);
+            const compact = isObj && p.accept === 1;
             const hasSig = isObj && Object.prototype.hasOwnProperty.call(p, 'signature');
             const options = {};
+            if (compact) options.compact = true;
             if (isObj && Number.isFinite(p.startTime)) options.knownStartTime = p.startTime;
             if (hasSig) {
               options.includeSignature = true;
               options.signature = p.signature;
             }
-            const result = await workoutService.getCurrentWorkout(Object.keys(options).length ? options : undefined);
+            const rawResult = await workoutService.getCurrentWorkout(Object.keys(options).length ? options : undefined);
+            const result = compact ? compactFallback(rawResult, true, hasSig ? p.signature : null) : rawResult;
             if (result && result.unchanged === true) {
               return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, { unchanged: true });
+            }
+            if (compact) {
+              return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
             }
             const w = result && result.workout;
             if (hasSig && w && Array.isArray(w.entries) && Number.isFinite(w.startTime)) {
@@ -161,6 +195,11 @@ export function createSideRouter({ programService = null, workoutService = null,
           try {
             const invalid = validateSelection(rawMessage.payload, true);
             if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
+            const { compact, clean } = stripAccept(rawMessage.payload);
+            if (compact) {
+              const result = compactFallback(await workoutService.startWorkout(clean || {}, { compact: true }), true, null);
+              return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, result);
+            }
             const result = await workoutService.startWorkout(rawMessage.payload || {});
             const slimmed = result && result.workout ? { ...result, workout: projectWorkout(result.workout, 2) } : result;
             return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, slimmed);
