@@ -6,9 +6,25 @@
  * guess about programs, days, weights or progressions to hide.
  */
 
-import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply } from '../shared/protocol.js';
+import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply, workoutSignature } from '../shared/protocol.js';
 import { isValidReply } from '../shared/protocol-schema.js';
 import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
+import { projectWorkout } from './workout-service.js';
+
+function validateSelection(payload, checkStartTime) {
+  if (payload === undefined || payload === null) return null;
+  if (typeof payload !== 'object' || Array.isArray(payload)) return 'payload must be an object';
+  const { week, dayInWeek, startTime } = payload;
+  const hasWeek = week !== undefined && week !== null;
+  const hasDay = dayInWeek !== undefined && dayInWeek !== null;
+  if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
+    return 'week and dayInWeek must appear together as finite numbers';
+  }
+  if (checkStartTime && startTime !== undefined && startTime !== null && !Number.isFinite(startTime)) {
+    return 'startTime must be a finite number';
+  }
+  return null;
+}
 
 export function createSideRouter({ programService = null, workoutService = null, workoutAbandoner = null, exerciseImageService = null, diagnosticsStorage = null, log = console.log } = {}) {
   function notConfigured(message) {
@@ -99,23 +115,9 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.GET_WORKOUT_NEXT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const payload = rawMessage.payload;
-            if (payload !== undefined && payload !== null) {
-              if (typeof payload !== 'object' || Array.isArray(payload)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'payload must be an object');
-              }
-              const { week, dayInWeek } = payload;
-              const hasWeek = week !== undefined && week !== null;
-              const hasDay = dayInWeek !== undefined && dayInWeek !== null;
-              if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
-                return createError(
-                  rawMessage,
-                  ERROR_CODES.INVALID_ENVELOPE,
-                  'week and dayInWeek must appear together as finite numbers'
-                );
-              }
-            }
-            const result = await workoutService.getNextWorkout(payload || undefined);
+            const invalid = validateSelection(rawMessage.payload, false);
+            if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
+            const result = await workoutService.getNextWorkout(rawMessage.payload || undefined);
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_NEXT_DATA, result);
           } catch (err) {
             return apiFailure(rawMessage, err);
@@ -124,7 +126,31 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.GET_WORKOUT_CURRENT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const result = await workoutService.getCurrentWorkout();
+            const p = rawMessage.payload;
+            const isObj = p !== null && typeof p === 'object' && !Array.isArray(p);
+            const hasSig = isObj && Object.prototype.hasOwnProperty.call(p, 'signature');
+            const options = {};
+            if (isObj && Number.isFinite(p.startTime)) options.knownStartTime = p.startTime;
+            if (hasSig) {
+              options.includeSignature = true;
+              options.signature = p.signature;
+            }
+            const result = await workoutService.getCurrentWorkout(Object.keys(options).length ? options : undefined);
+            if (result && result.unchanged === true) {
+              return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, { unchanged: true });
+            }
+            const w = result && result.workout;
+            if (hasSig && w && Array.isArray(w.entries) && Number.isFinite(w.startTime)) {
+              if (typeof result.signature === 'string') {
+                return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
+              }
+              const signature = workoutSignature(projectWorkout(w, 1));
+              return createReply(
+                rawMessage,
+                MESSAGE_TYPES.WORKOUT_CURRENT_DATA,
+                typeof p.signature === 'string' && p.signature === signature ? { unchanged: true } : { ...result, signature }
+              );
+            }
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
           } catch (err) {
             return apiFailure(rawMessage, err);
@@ -133,27 +159,11 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.START_WORKOUT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const payload = rawMessage.payload;
-            if (payload !== undefined && payload !== null) {
-              if (typeof payload !== 'object' || Array.isArray(payload)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'payload must be an object');
-              }
-              const { week, dayInWeek, startTime } = payload;
-              const hasWeek = week !== undefined && week !== null;
-              const hasDay = dayInWeek !== undefined && dayInWeek !== null;
-              if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
-                return createError(
-                  rawMessage,
-                  ERROR_CODES.INVALID_ENVELOPE,
-                  'week and dayInWeek must appear together as finite numbers'
-                );
-              }
-              if (startTime !== undefined && startTime !== null && !Number.isFinite(startTime)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'startTime must be a finite number');
-              }
-            }
-            const result = await workoutService.startWorkout(payload || {});
-            return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, result);
+            const invalid = validateSelection(rawMessage.payload, true);
+            if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
+            const result = await workoutService.startWorkout(rawMessage.payload || {});
+            const slimmed = result && result.workout ? { ...result, workout: projectWorkout(result.workout, 2) } : result;
+            return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, slimmed);
           } catch (err) {
             return apiFailure(rawMessage, err);
           }

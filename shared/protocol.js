@@ -138,3 +138,21 @@ export function createReply(incomingMessage, type, payload = {}) {
     payload,
   });
 }
+
+/**
+ * Identity of a workout payload (text length plus a 64-bit cyrb53-style hash),
+ * shared by phone and watch so unchanged polls can return a tiny reply.
+ */
+export function workoutSignature(workout) {
+  const text = String(JSON.stringify(workout));
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${text.length}:${h1 >>> 0}:${h2 >>> 0}`;
+}

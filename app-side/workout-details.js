@@ -3,20 +3,37 @@ import { normalizeName } from '../shared/name.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
 
 function cachedSource(load, now, timeout) {
-  let pending = null;
-  let value;
-  let expiresAt = -Infinity;
-  return () => {
-    if (now() < expiresAt) return Promise.resolve(value);
-    if (!pending) {
-      pending = withRequestTimeout(Promise.resolve().then(load), timeout).then((result) => {
-        value = result;
-        expiresAt = now() + 120000;
-        return result;
-      }).finally(() => { pending = null; });
+  let pending = null, pendingKey = undefined, value, expiresAt = -Infinity, pinned = null, gen = 0;
+  const get = (startTime = null) => {
+    const run = Number.isFinite(startTime);
+    const key = run ? startTime : null;
+    if (run && pinned !== null && pinned !== startTime) { expiresAt = -Infinity; pinned = null; }
+    if (value !== undefined && (run ? (pinned === startTime || now() < expiresAt) : now() < expiresAt)) {
+      if (run) pinned = startTime;
+      return Promise.resolve(value);
     }
-    return pending;
+    if (pending && pendingKey === key) return pending;
+    const reqGen = ++gen;
+    const req = withRequestTimeout(Promise.resolve().then(load), timeout).then((res) => {
+      if (reqGen === gen) {
+        value = res;
+        expiresAt = now() + 120000;
+        if (run) pinned = startTime;
+      }
+      return res;
+    }).finally(() => {
+      if (pending === req) {
+        pending = null;
+        pendingKey = undefined;
+      }
+    });
+    pending = req;
+    pendingKey = key;
+    return req;
   };
+  get.pin = (t) => { if (value !== undefined && Number.isFinite(t) && pinned === null && now() < expiresAt) pinned = t; };
+  get.invalidate = () => { gen += 1; value = undefined; expiresAt = -Infinity; pinned = null; pending = null; pendingKey = undefined; };
+  return get;
 }
 
 function exerciseNotes(data, entry) {
@@ -60,12 +77,13 @@ export function createWorkoutDetailsLoader({ client, now = Date.now, setTimer, c
       .sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
   }, now, timeout);
 
-  return async (result) => {
+  const enrich = async (result) => {
     const entries = result?.workout?.entries;
     if (!Array.isArray(entries) || !entries.length) return result;
+    const startTime = result?.workout?.startTime ?? null;
     const [exercises, history] = await Promise.all([
-      loadExercises().catch(() => null),
-      loadHistory().catch(() => null),
+      loadExercises(startTime).catch(() => null),
+      loadHistory(startTime).catch(() => null),
     ]);
     return {
       ...result,
@@ -79,4 +97,14 @@ export function createWorkoutDetailsLoader({ client, now = Date.now, setTimer, c
       },
     };
   };
+  enrich.loadExercises = loadExercises;
+  enrich.pinWorkout = (startTime) => {
+    loadExercises.pin(startTime);
+    loadHistory.pin(startTime);
+  };
+  enrich.invalidate = () => {
+    loadExercises.invalidate();
+    loadHistory.invalidate();
+  };
+  return enrich;
 }
