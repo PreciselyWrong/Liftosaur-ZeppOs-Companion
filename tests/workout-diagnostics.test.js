@@ -282,3 +282,18 @@ test('calculates per-run elapsed milliseconds without bridging runs and handles 
   assert.doesNotMatch(formatted, /\+50500ms/);
   assert.doesNotMatch(formatted, /-\d+ms/);
 });
+
+test('summarizeWorkoutHealth keeps only the plain run numbers and the installed build, or nothing', async () => {
+  const { summarizeWorkoutHealth } = await import('../shared/workout-diagnostics.js');
+  assert.equal(summarizeWorkoutHealth(undefined), null);
+  assert.equal(summarizeWorkoutHealth(JSON.stringify({ version: 1, events: [] })), null);
+  assert.deepEqual(summarizeWorkoutHealth({
+    version: 1,
+    events: [],
+    details: { runtime: { appVersion: '0.5.15', appCode: 51, secret: 'x' } },
+    health: { version: 1, seq: 1, unclean: 0, run: { at: 5000, minFree: 200_000, imageRequests: 4, imageRefusals: 1, saveWorstMs: 90, journal: 3 } },
+  }), {
+    at: 5000, minFree: 200_000, imageRequests: 4, imageRefusals: 1, imageFailures: undefined,
+    saveWorstMs: 90, renderWorstMs: undefined, appVersion: '0.5.15', appCode: 51,
+  });
+});

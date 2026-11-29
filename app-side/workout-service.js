@@ -15,6 +15,7 @@ import { createWorkoutDetailsLoader } from './workout-details.js';
 import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
+import { watchOptionsReply } from '../shared/watch-options.js';
 import { parseWeightString, resolveEquipmentId } from '../shared/weight-rounding.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
 import { workoutSignature } from '../shared/protocol.js';
@@ -459,6 +460,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
         getReadySeconds: normalizeGetReadySeconds(local?.getReadySeconds),
         exerciseImages: normalizeExerciseImages(local?.exerciseImages),
         ...normalizeWorkoutDisplaySettings(local),
+        ...watchOptionsReply(local),
       };
     },
   };

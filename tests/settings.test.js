@@ -2,49 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
+import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, WORKOUT_DIAGNOSTIC_CODES, formatWorkoutDiagnostics } from '../shared/workout-diagnostics.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
-import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
-import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, WORKOUT_DIAGNOSTIC_CODES, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled } from '../shared/workout-diagnostics.js';
 
 const source = fs.readFileSync(path.join(process.cwd(), 'setting', 'index.js'), 'utf8');
 const appSideSource = fs.readFileSync(path.join(process.cwd(), 'app-side', 'index.js'), 'utf8');
-let settingsPage;
 const component = (type) => (props, ...children) => ({ type, props, children });
-new Function(
-  'AppSettingsPage',
-  'normalizeGetReadySeconds',
-  'normalizeExerciseImages',
-  'normalizeWorkoutDisplaySettings',
-  'WORKOUT_DIAGNOSTICS_KEY',
-  'WORKOUT_DIAGNOSTICS_ENABLED_KEY',
-  'WORKOUT_DIAGNOSTICS_EMPTY',
-  'formatWorkoutDiagnostics',
-  'normalizeWorkoutDiagnosticsEnabled',
-  'View',
-  'Text',
-  'TextInput',
-  'Button',
-  'Select',
-  'Toggle',
-  source.replace(/^import .*;\r?\n/gm, ''),
-)(
-  (definition) => { settingsPage = definition; },
-  normalizeGetReadySeconds,
-  normalizeExerciseImages,
-  normalizeWorkoutDisplaySettings,
-  WORKOUT_DIAGNOSTICS_KEY,
-  WORKOUT_DIAGNOSTICS_ENABLED_KEY,
-  WORKOUT_DIAGNOSTICS_EMPTY,
-  formatWorkoutDiagnostics,
-  normalizeWorkoutDiagnosticsEnabled,
-  component('View'),
-  component('Text'),
-  component('TextInput'),
-  component('Button'),
-  component('Select'),
-  component('Toggle'),
-);
+
+// Runs the page the way Zepp does: its imports resolved from the real shared modules, the UI
+// components replaced by plain nodes. `edit` lets a test change the source, for example the wired list.
+async function loadPage(edit = (text) => text) {
+  const imports = [...source.matchAll(/^import \{([^}]*)\} from '([^']+)';\r?$/gm)];
+  const names = [];
+  const values = [];
+  for (const [, list, from] of imports) {
+    const module = await import(new URL(from, new URL('../setting/index.js', import.meta.url)));
+    for (const name of list.split(',').map((part) => part.trim()).filter(Boolean)) {
+      names.push(name);
+      values.push(module[name]);
+    }
+  }
+  let page;
+  new Function(
+    'AppSettingsPage', ...names, 'View', 'Text', 'TextInput', 'Button', 'Select', 'Toggle',
+    edit(source).replace(/^import [^;]*;\r?\n/gm, ''),
+  )(
+    (definition) => { page = definition; }, ...values,
+    component('View'), component('Text'), component('TextInput'), component('Button'), component('Select'), component('Toggle'),
+  );
+  return page;
+}
+const settingsPage = await loadPage();
 
 function loadSettings(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -64,7 +52,7 @@ function loadSettings(initial = {}) {
   return { state: context.state, writes };
 }
 
-function renderSettings(initial = {}) {
+function renderSettings(initial = {}, page = settingsPage) {
   const values = new Map(Object.entries(initial));
   const writes = [];
   const props = {
@@ -77,8 +65,8 @@ function renderSettings(initial = {}) {
       removeItem: (key) => values.delete(key),
     },
   };
-  const context = { state: {}, getStorage: settingsPage.getStorage };
-  const tree = settingsPage.build.call(context, props);
+  const context = { state: {}, getStorage: page.getStorage };
+  const tree = page.build.call(context, props);
   return { tree, selects: collect(tree, 'Select'), writes, values };
 }
 
@@ -195,22 +183,24 @@ test('settings are grouped in topic sections, most used first', () => {
   ]);
 
   assert.deepEqual(layout(renderSettings().tree), [
-    ['Connection', 'Liftosaur API key, Save key'],
+    ['Connection', 'Liftosaur API key'],
+    ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
     ['Workout display', 'Screen timeout: 120 sec, Exercise images, Workout progress, Plate breakdown'],
     ['Diagnostics', 'Record watch diagnostics'],
-    ['Help', ''],
+    ['About', ''],
   ]);
   assert.deepEqual(layout(renderSettings({
     apiKey: 'lftsk_example_key',
     [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true',
     [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify({ version: 1, events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }] }),
   }).tree), [
-    ['Connection', 'Liftosaur API key, Save key, Disconnect'],
+    ['Connection', 'Liftosaur API key, Disconnect'],
+    ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
     ['Workout display', 'Screen timeout: 120 sec, Exercise images, Workout progress, Plate breakdown'],
     ['Diagnostics', 'Record watch diagnostics, Select and copy logs'],
-    ['Help', ''],
+    ['About', ''],
   ]);
 });
 
@@ -220,14 +210,13 @@ test('each explained control has one identically styled helper right below it', 
     [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify({ version: 1, events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }] }),
   });
   const helpers = new Map([
-    ['Liftosaur API key', null],
-    ['Save key', null],
+    ['Liftosaur API key', 'Find your API key in Liftosaur.'],
     ['Ready countdown: 5 sec', 'Counts down before a timed set starts.'],
     ['Screen timeout: 120 sec', null],
-    ['Exercise images', 'Show pictures in the list, Info and Prepare.'],
+    ['Exercise images', 'Uses the most watch memory; paused automatically when the watch is low on memory.'],
     ['Workout progress', 'Show completed sets at the top of the watch.'],
-    ['Plate breakdown', 'Show plates during rest and while editing a set.'],
-    ['Record watch diagnostics', 'Open this Lifto app on the watch to apply the change.'],
+    ['Plate breakdown', 'Recomputed on each weight change while resting or editing a set.'],
+    ['Record watch diagnostics', 'Adds a write on each tap, for troubleshooting. Open this Lifto app on the watch to apply the change.'],
     ['Select and copy logs', 'Open the field, then long-press, Select all and Copy.'],
   ]);
   const helperStyles = [];
@@ -254,7 +243,7 @@ test('each explained control has one identically styled helper right below it', 
 });
 
 test('the rest timer note explains its section instead of floating between controls', () => {
-  const [, setsAndRest] = sections(renderSettings().tree);
+  const setsAndRest = sections(renderSettings().tree).find(([title]) => title.children[0] === 'Sets and rest');
 
   assert.equal(setsAndRest[0].children[0], 'Sets and rest');
   assert.deepEqual(setsAndRest[1].children, ['Rest timers follow your Liftosaur settings.']);
@@ -285,10 +274,10 @@ test('phone settings show watch diagnostic steps only after a sanitized report a
   const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: report });
   const diagnostics = sections(tree).find(([title]) => title.children[0] === 'Diagnostics');
 
-  assert.equal(tree.children[0].length, 5);
+  assert.equal(tree.children[0].length, 6);
   assert.deepEqual(texts(diagnostics).slice(0, 4), [
     'Diagnostics',
-    'Open this Lifto app on the watch to apply the change.',
+    'Adds a write on each tap, for troubleshooting. Open this Lifto app on the watch to apply the change.',
     'Recent watch steps',
     'Sent when Lifto connects or resumes.',
   ]);
@@ -327,12 +316,12 @@ test('diagnostics card provides multiline enabled TextInput for copying logs wit
   const copyInput = collect(tree, 'TextInput').find(({ props }) => props.label === 'Select and copy logs');
   assert.ok(copyInput, 'export TextInput should be rendered');
   assert.equal(copyInput.props.multiline, true);
-  assert.equal(copyInput.props.rows, 12);
+  assert.equal(copyInput.props.rows, 6);
   assert.equal(copyInput.props.settingsKey, undefined);
   assert.notEqual(copyInput.props.disabled, true);
   assert.equal(copyInput.props.value, formatWorkoutDiagnostics(report));
   assert.doesNotMatch(copyInput.props.value, /secret_12345|private detail/);
-  for (const line of copyInput.props.value.split('\n')) assert.ok(text.includes(line));
+  for (const line of copyInput.props.value.split('\n').slice(-3)) assert.ok(text.includes(line));
   assert.ok(text.includes('Open the field, then long-press, Select all and Copy.'));
 });
 
@@ -366,19 +355,6 @@ test('diagnostics export control is hidden when there are no valid diagnostics o
   });
   assert.equal(collect(disabled.tree, 'TextInput').some(({ props }) => props.label === 'Select and copy logs'), false);
   assert.equal(texts(disabled.tree).includes('No watch diagnostics yet'), false);
-});
-
-test('Help lists the API key steps as separate lines', () => {
-  const help = sections(renderSettings().tree).at(-1);
-
-  assert.deepEqual(texts(help), [
-    'Help',
-    'Find your API key in Liftosaur.',
-    '1. Open Liftosaur.',
-    '2. Go to Settings > API Keys.',
-    '3. Copy your personal key.',
-    '4. Paste it above and tap Save key.',
-  ]);
 });
 
 test('account status uses separate centered lines instead of ignored newline characters', () => {
@@ -425,4 +401,118 @@ test('the settings page configures screen-on duration options 60, 120, 240 and a
 test('the Side Service keeps screen-on local but never reads local timer settings', () => {
   assert.match(appSideSource, /screenOnDuration/);
   assert.doesNotMatch(appSideSource, /defaultStandardRest|defaultWarmupRest|defaultSupersetRest/);
+});
+
+const HEALTH_REPORT = {
+  version: 1,
+  events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }],
+  details: { runtime: { appVersion: '0.5.15', appCode: 51 } },
+  health: {
+    version: 1, seq: 2, unclean: 0,
+    run: { at: Date.UTC(2026, 10, 29, 9, 30), minFree: 200 * 1024, imageRequests: 12, imageRefusals: 5, imageFailures: 1, saveWorstMs: 420 },
+  },
+};
+const watchStatus = (tree) => sections(tree).find(([title]) => title.children[0] === 'Watch status');
+
+test('Watch status sits right after Connection and says in plain words what the last workout cost the watch', () => {
+  const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify(HEALTH_REPORT) });
+  assert.deepEqual(sections(tree).map(([title]) => title.children[0]).slice(0, 2), ['Connection', 'Watch status']);
+  const lines = texts(watchStatus(tree));
+  assert.ok(lines.includes('Last report: 2026-11-29 09:30 UTC'), lines.join('|'));
+  assert.ok(lines.includes('Lowest free memory: 200 KB'));
+  assert.ok(lines.includes('Low: under 256 KB, images are paused'));
+  assert.ok(lines.includes('Images: 12 requested, 5 refused for low memory, 1 failed'));
+  assert.ok(lines.includes('Slowest set save: 420 ms'));
+  assert.equal(lines.some((line) => /[{}]|undefined|NaN/.test(line)), false);
+});
+
+test('Watch status verdict follows the memory governor thresholds', () => {
+  const verdict = (kb) => {
+    const report = { ...HEALTH_REPORT, health: { ...HEALTH_REPORT.health, run: { ...HEALTH_REPORT.health.run, minFree: kb * 1024 } } };
+    return texts(watchStatus(renderSettings({ [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify(report) }).tree)).filter((line) => /^(Good|Getting low|Low|Critical):/.test(line));
+  };
+  assert.deepEqual(verdict(500), ['Good: 384 KB or more']);
+  assert.deepEqual(verdict(300), ['Getting low: under 384 KB, images are still shown']);
+  assert.deepEqual(verdict(200), ['Low: under 256 KB, images are paused']);
+  assert.deepEqual(verdict(100), ['Critical: under 160 KB, images are paused']);
+});
+
+test('Watch status shows one helper line until the watch has reported, and says it needs diagnostics', () => {
+  const lines = texts(watchStatus(renderSettings().tree));
+  assert.deepEqual(lines, ['Watch status', 'The watch has not reported yet. It sends this after a workout while Record watch diagnostics is on.']);
+});
+
+test('the memory, speed and diagnostics options say what they cost', () => {
+  const { tree } = renderSettings();
+  const helperAfter = (label) => {
+    const all = sections(tree).flat();
+    return all[all.findIndex((node) => node.props?.label === label) + 1].children[0];
+  };
+  assert.equal(helperAfter('Exercise images'), 'Uses the most watch memory; paused automatically when the watch is low on memory.');
+  assert.equal(helperAfter('Plate breakdown'), 'Recomputed on each weight change while resting or editing a set.');
+  assert.equal(helperAfter('Record watch diagnostics'), 'Adds a write on each tap, for troubleshooting. Open this Lifto app on the watch to apply the change.');
+});
+
+test('the API key is always stored trimmed and there is no separate Save key button', () => {
+  const { tree, writes } = renderSettings();
+  const field = collect(tree, 'TextInput')[0];
+  assert.equal(collect(tree, 'Button').some(({ props }) => props.label === 'Save key'), false);
+  assert.equal(field.props.settingsKey, 'apiKey');
+  field.props.onChange('  lftsk_example_key \n');
+  field.props.onChange({ value: ' lftsk_other_key ' });
+  assert.deepEqual(writes, [['apiKey', 'lftsk_example_key'], ['apiKey', 'lftsk_other_key']]);
+});
+
+test('the API key help sits under the key field only while no key is set', () => {
+  const connection = (initial) => sections(renderSettings(initial).tree)[0];
+  const demo = connection({});
+  const fieldIndex = demo.findIndex((node) => node.type === 'TextInput');
+  assert.deepEqual(demo.slice(fieldIndex + 1).flatMap((node) => node.children).filter((value) => typeof value === 'string'), [
+    'Find your API key in Liftosaur.',
+    '1. Open Liftosaur.',
+    '2. Go to Settings > API Keys.',
+    '3. Copy your personal key.',
+    '4. Paste it in the field above.',
+  ]);
+  const connected = renderSettings({ apiKey: 'lftsk_example_key' });
+  assert.equal(texts(connected.tree).includes('1. Open Liftosaur.'), false);
+  assert.equal(sections(connected.tree).some(([title]) => title.children[0] === 'Help'), false);
+});
+
+test('the diagnostics report is shown once: a short tail as text and the full report in the copy field', () => {
+  const events = Array.from({ length: 6 }, (_, index) => ({ at: 1_000 + index * 10, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }));
+  const stored = JSON.stringify({ version: 1, events });
+  const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: stored });
+  const full = formatWorkoutDiagnostics(stored).split('\n');
+  const field = collect(tree, 'TextInput').find(({ props }) => props.label === 'Select and copy logs');
+  assert.equal(field.props.value, full.join('\n'));
+  assert.ok(field.props.rows <= 6);
+  const diagnostics = texts(sections(tree).find(([title]) => title.children[0] === 'Diagnostics'));
+  const shown = diagnostics.filter((line) => full.includes(line));
+  assert.deepEqual(shown, full.slice(-3));
+});
+
+test('the About line names the watch build the watch reported, and does not invent one', () => {
+  const last = (tree) => texts(tree).at(-1);
+  assert.equal(last(renderSettings({ [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify(HEALTH_REPORT) }).tree), 'Lifto watch app 0.5.15 (build 51)');
+  assert.equal(last(renderSettings().tree), 'The watch app version shows here once the watch has reported.');
+});
+
+test('an option the watch does not read yet is not rendered, a wired one is and saves a normalized string', async () => {
+  const unwired = renderSettings();
+  assert.equal(collect(unwired.tree, 'Select').some(({ props }) => props.label.startsWith('Memory mode')), false);
+  assert.equal(collect(unwired.tree, 'Toggle').some(({ props }) => props.label === 'Rest halo'), false);
+
+  const page = await loadPage((text) => text.replace(/const WIRED_OPTIONS = \[[^\]]*\];/, "const WIRED_OPTIONS = ['memoryMode', 'restHalo'];"));
+  const wired = renderSettings({ memoryMode: 'light' }, page);
+  const mode = collect(wired.tree, 'Select').find(({ props }) => props.label.startsWith('Memory mode'));
+  assert.equal(mode.props.label, 'Memory mode: Light always');
+  assert.equal(mode.props.value, 'light');
+  mode.props.onChange('bogus');
+  mode.props.onChange('full');
+  const halo = toggle(wired.tree, 'Rest halo');
+  assert.equal(halo.props.value, true);
+  halo.props.onChange(false);
+  assert.deepEqual(wired.writes, [['memoryMode', 'auto'], ['memoryMode', 'full'], ['restHalo', 'false']]);
+  assert.equal(collect(wired.tree, 'Toggle').some(({ props }) => props.label === 'Rest vibration'), false);
 });

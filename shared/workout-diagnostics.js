@@ -888,6 +888,15 @@ export function formatWorkoutDiagnostics(raw) {
   return lines.join('\n');
 }
 
+// Plain numbers for the phone settings page: what the last workout run cost the watch.
+export function summarizeWorkoutHealth(raw) {
+  const report = sanitizeReport(raw);
+  if (!report?.health) return null;
+  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs } = report.health.run;
+  const runtime = report.details?.runtime;
+  return { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, appVersion: runtime?.appVersion, appCode: runtime?.appCode };
+}
+
 function formatHealth(health, mib) {
   const ms = (run, last, worst) => (Number.isSafeInteger(run[last]) ? `last ${run[last]} ms worst ${run[worst]} ms` : 'not measured');
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;

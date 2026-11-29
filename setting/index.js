@@ -1,7 +1,9 @@
 import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
-import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled } from '../shared/workout-diagnostics.js';
+import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, summarizeWorkoutHealth } from '../shared/workout-diagnostics.js';
+import { MEMORY_THRESHOLDS } from '../shared/memory-governor.js';
+import { WATCH_OPTIONS, normalizeWatchOptions } from '../shared/watch-options.js';
 
 function isDemoApiKey(value) {
   const key = String(value || '').trim().toLowerCase();
@@ -45,8 +47,54 @@ const API_KEY_STEPS = [
   '1. Open Liftosaur.',
   '2. Go to Settings > API Keys.',
   '3. Copy your personal key.',
-  '4. Paste it above and tap Save key.',
+  '4. Paste it in the field above.',
 ];
+const REPORT_TAIL_LINES = 3;
+const BYTES_PER_KB = 1024;
+
+// Options the watch app already reads. The rest are stored and sent to the watch but have no effect
+// there yet, so they stay hidden until the watch code reads them and their name is added here.
+const WIRED_OPTIONS = [];
+const bool = (label, helper) => ({ label, helper });
+const choice = (label, helper, ...choices) => ({ label, helper, options: choices.map(([name, value]) => ({ name, value })) });
+const OPTION_GROUPS = [
+  ['Memory', {
+    memoryMode: choice('Memory mode', 'Auto sheds images and effects when the watch is low on memory; Full always never does, and the watch may restart.',
+      ['Auto', 'auto'], ['Light always', 'light'], ['Full always', 'full']),
+  }],
+  ['Exercise image places', {
+    imagesInList: bool('Images in the list', 'Each picture in the exercise list or overview uses watch memory.'),
+    imagesInInfo: bool('Images in Info', 'One picture on the Info pages, loaded when you open them.'),
+    imagesInPrepare: bool('Images in Prepare', 'One picture in the Prepare view while you rest.'),
+    imagePreload: bool('Preload the day\'s images', 'Fetches pictures ahead of time: more phone traffic and watch storage, fewer waits.'),
+  }],
+  ['Rest', {
+    restHalo: bool('Rest halo', 'Glow around the rest ring; costs a little memory and battery.'),
+    smoothCountdown: bool('Smooth countdown', 'Redraws the countdown four times a second; off redraws once a second and saves battery.'),
+    restVibration: bool('Rest end vibration', 'Vibrates when rest ends.'),
+    restWarning: choice('Early warning', 'Vibrates shortly before rest ends.', ['Off', 'off'], ['5 sec', '5'], ['8 sec', '8'], ['10 sec', '10']),
+  }],
+  ['Set screen', {
+    showRpeStepper: bool('RPE stepper', 'Hiding it frees a little watch memory.'),
+    showRepsStepper: bool('Reps stepper', 'Hiding it frees a little watch memory.'),
+    showWeightStepper: bool('Weight stepper', 'Hiding it frees a little watch memory.'),
+    showInfoButton: bool('Info button', 'Opens the exercise notes and pictures.'),
+    showClock: bool('Clock', 'Redrawn every minute.'),
+  }],
+  ['Sync and start', {
+    syncMode: choice('Check the phone for changes', 'Rare saves battery; Only when I tap checks just when you ask.',
+      ['Normal', 'normal'], ['Rare', 'rare'], ['Only when I tap', 'manual']),
+    startOnNextWorkout: bool('Open on the next workout', 'Skips program browsing and opens your next workout.'),
+  }],
+];
+const memoryVerdict = (minFree) => {
+  const { CRITICAL_BYTES, RED_BYTES, AMBER_BYTES } = MEMORY_THRESHOLDS;
+  const kb = (bytes) => `${bytes / BYTES_PER_KB} KB`;
+  if (minFree < CRITICAL_BYTES) return `Critical: under ${kb(CRITICAL_BYTES)}, images are paused`;
+  if (minFree < RED_BYTES) return `Low: under ${kb(RED_BYTES)}, images are paused`;
+  if (minFree < AMBER_BYTES) return `Getting low: under ${kb(AMBER_BYTES)}, images are still shown`;
+  return `Good: ${kb(AMBER_BYTES)} or more`;
+};
 
 // Zepp Select shows no current choice on its own, so the label carries it.
 function settingSummary(label, options, value) {
@@ -140,18 +188,37 @@ function section(title, description, children) {
   ]);
 }
 
+function watchStatusLines(summary) {
+  if (!summary) return [helperText('The watch has not reported yet. It sends this after a workout while Record watch diagnostics is on.')];
+  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs } = summary;
+  return [
+    ...(Number.isSafeInteger(at) ? [bodyText(`Last report: ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`)] : []),
+    ...(Number.isSafeInteger(minFree)
+      ? [bodyText(`Lowest free memory: ${Math.round(minFree / BYTES_PER_KB)} KB`), bodyText(memoryVerdict(minFree))]
+      : []),
+    bodyText(`Images: ${imageRequests || 0} requested, ${imageRefusals || 0} refused for low memory, ${imageFailures || 0} failed`),
+    ...(Number.isSafeInteger(saveWorstMs) ? [bodyText(`Slowest set save: ${saveWorstMs} ms`)] : []),
+  ];
+}
+
+function aboutLine(summary) {
+  return helperText(summary?.appVersion
+    ? `Lifto watch app ${summary.appVersion}${Number.isSafeInteger(summary.appCode) ? ` (build ${summary.appCode})` : ''}`
+    : 'The watch app version shows here once the watch has reported.');
+}
+
 function diagnosticsReport(stored) {
   const report = formatWorkoutDiagnostics(stored);
   return [
     Text({ paragraph: true, align: 'center', style: LABEL_STYLE }, 'Recent watch steps'),
     helperText('Sent when Lifto connects or resumes.'),
-    ...report.split('\n').map(bodyText),
+    ...report.split('\n').slice(-REPORT_TAIL_LINES).map(bodyText),
     ...(report !== WORKOUT_DIAGNOSTICS_EMPTY
       ? withHelper(TextInput({
           label: 'Select and copy logs',
           multiline: true,
           value: report,
-          rows: 12,
+          rows: 6,
           labelStyle: LABEL_STYLE,
           subStyle: { width: '100%' },
           onChange: () => {
@@ -197,8 +264,8 @@ AppSettingsPage({
       }),
       helper
     );
-    const selectSetting = ({ label, key, options, normalize, helper }) => {
-      const value = String(this.state[key]);
+    const selectSetting = ({ label, key, options, normalize, helper, current = this.state[key] }) => {
+      const value = String(current);
       return withHelper(
         Select({
           label: settingSummary(label, options, value),
@@ -209,6 +276,18 @@ AppSettingsPage({
         helper
       );
     };
+
+    const optionSections = () => {
+      const stored = normalizeWatchOptions(Object.fromEntries(WATCH_OPTIONS.map(({ key }) => [key, storage.getItem(key)])));
+      const saveOption = (key) => (value) => save(key, key, normalizeWatchOptions({ [key]: value })[key]);
+      return OPTION_GROUPS.flatMap(([title, group]) => {
+        const controls = Object.entries(group).filter(([key]) => WIRED_OPTIONS.includes(key)).flatMap(([key, { label, helper, options }]) => (options
+          ? selectSetting({ label, key, options, normalize: (value) => normalizeWatchOptions({ [key]: value })[key], helper, current: stored[key] })
+          : withHelper(Toggle({ label, value: stored[key] === 'true', onChange: saveOption(key) }), helper)));
+        return controls.length ? [section(title, null, controls)] : [];
+      });
+    };
+    const healthSummary = summarizeWorkoutHealth(storage.getItem(WORKOUT_DIAGNOSTICS_KEY));
 
     return View(
       {
@@ -266,6 +345,7 @@ AppSettingsPage({
             labelStyle: LABEL_STYLE,
             placeholder: 'Paste lftsk_... here',
             value: this.state.apiKey,
+            // Kept because it is the path proven on real phones; every reader trims the key.
             settingsKey: 'apiKey',
             subStyle: {
               color: '#6B7280',
@@ -273,31 +353,14 @@ AppSettingsPage({
               textAlign: 'center',
             },
             description: hasKey ? 'Tap to replace your key' : 'Tap to add your key',
+            // Zepp calls this when the lifter confirms the field, so no separate save step is needed.
             onChange: (val) => {
-              const clean = typeof val === 'object' && val !== null ? (val.value || '') : String(val || '');
+              const clean = (typeof val === 'object' && val !== null ? (val.value || '') : String(val || '')).trim();
               this.state.apiKey = clean;
               storage.setItem('apiKey', clean);
             },
           }),
-          Button({
-            label: 'Save key',
-            style: {
-              width: '100%',
-              marginTop: '12px',
-              padding: '12px',
-              backgroundColor: '#6D4AE8',
-              color: '#FFFFFF',
-              borderRadius: '10px',
-              fontSize: '17px',
-              fontWeight: 'bold',
-              textAlign: 'center',
-            },
-            onClick: () => {
-              if (this.state.apiKey) {
-                storage.setItem('apiKey', this.state.apiKey.trim());
-              }
-            },
-          }),
+          ...(hasKey ? [] : [helperText('Find your API key in Liftosaur.'), ...API_KEY_STEPS.map(bodyText)]),
           ...(hasKey
             ? [Button({
                 label: 'Disconnect',
@@ -321,6 +384,8 @@ AppSettingsPage({
             : []),
         ]),
 
+        section('Watch status', null, watchStatusLines(healthSummary)),
+
         section('Sets and rest', 'Rest timers follow your Liftosaur settings.', [
           ...selectSetting({
             label: 'Ready countdown',
@@ -342,7 +407,7 @@ AppSettingsPage({
             label: 'Exercise images',
             key: 'exerciseImages',
             normalize: normalizeExerciseImages,
-            helper: 'Show pictures in the list, Info and Prepare.',
+            helper: 'Uses the most watch memory; paused automatically when the watch is low on memory.',
           }),
           ...toggleSetting({
             label: 'Workout progress',
@@ -354,9 +419,11 @@ AppSettingsPage({
             label: 'Plate breakdown',
             key: 'showPlateBreakdown',
             normalize: normalizeDisplaySetting('showPlateBreakdown'),
-            helper: 'Show plates during rest and while editing a set.',
+            helper: 'Recomputed on each weight change while resting or editing a set.',
           }),
         ]),
+
+        ...optionSections(),
 
         section('Diagnostics', null, [
           ...toggleSetting({
@@ -364,7 +431,7 @@ AppSettingsPage({
             key: 'workoutDiagnosticsEnabled',
             storageKey: WORKOUT_DIAGNOSTICS_ENABLED_KEY,
             normalize: normalizeWorkoutDiagnosticsEnabled,
-            helper: 'Open this Lifto app on the watch to apply the change.',
+            helper: 'Adds a write on each tap, for troubleshooting. Open this Lifto app on the watch to apply the change.',
             onSaved: (enabled) => {
               if (!enabled) storage.removeItem(WORKOUT_DIAGNOSTICS_KEY);
             },
@@ -372,7 +439,7 @@ AppSettingsPage({
           ...(this.state.workoutDiagnosticsEnabled ? diagnosticsReport(storage.getItem(WORKOUT_DIAGNOSTICS_KEY)) : []),
         ]),
 
-        section('Help', 'Find your API key in Liftosaur.', API_KEY_STEPS.map(bodyText)),
+        section('About', null, [aboutLine(healthSummary)]),
       ]
     );
   },

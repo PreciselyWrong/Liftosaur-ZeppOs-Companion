@@ -13,7 +13,7 @@ const BUDGETS = [
   { product: 'companion', entry: 'page/common/index.js', measured: 196_490, ceiling: 202_400 },
   { product: 'workout', entry: 'data-widget/common/index.js', measured: 198_261, ceiling: 204_200 },
   { product: 'both', entry: 'app-side/index.js', measured: 122_519, ceiling: 126_200 },
-  { product: 'both', entry: 'setting/index.js', measured: 20_626, ceiling: 21_300 },
+  { product: 'both', entry: 'setting/index.js', measured: 24_300, ceiling: 25_000 },
   { product: 'both', entry: 'app.js', measured: 20_410, ceiling: 21_100 },
 ];
 

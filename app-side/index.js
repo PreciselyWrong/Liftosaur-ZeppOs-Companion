@@ -10,6 +10,7 @@ import { createWorkoutService } from './workout-service.js';
 import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
+import { WATCH_OPTIONS, normalizeWatchOptions } from '../shared/watch-options.js';
 import { createExerciseImageService } from './exercise-image-service.js';
 
 let sideServiceInstance = null;
@@ -66,6 +67,7 @@ function getEffectiveSettings() {
   let getReadySeconds = 5;
   let exerciseImages = false;
   let displaySettings = normalizeWorkoutDisplaySettings();
+  let watchOptions = normalizeWatchOptions();
 
   try {
     const storage = getEffectiveStorage();
@@ -80,6 +82,7 @@ function getEffectiveSettings() {
         showWorkoutProgress: storage.getItem('showWorkoutProgress'),
         showPlateBreakdown: storage.getItem('showPlateBreakdown'),
       });
+      watchOptions = normalizeWatchOptions(Object.fromEntries(WATCH_OPTIONS.map(({ key }) => [key, storage.getItem(key)])));
       const rawScreenDuration = storage.getItem('screenOnDuration');
       let parsedScreenDuration = rawScreenDuration;
       if (typeof rawScreenDuration === 'string') {
@@ -109,6 +112,7 @@ function getEffectiveSettings() {
     getReadySeconds,
     exerciseImages,
     ...displaySettings,
+    ...watchOptions,
   };
 }
 
