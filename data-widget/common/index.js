@@ -48,7 +48,7 @@ import { createMessage, MESSAGE_TYPES } from '../../shared/protocol.js';
 import { SESSION_STATES } from '../../shared/workout-session.js';
 import { createWorkoutController, defaultDirectSync } from '../../shared/workout-controller.js';
 import { createSessionStore, createWatchFileAdapter } from '../../shared/session-storage.js';
-import { createFileDiagnosticsStorage, createWorkoutDiagnostics, readWorkoutMemory, readWorkoutRuntimeInfo, normalizeWorkoutDiagnosticsEnabled, phoneFailureReason, WORKOUT_DIAGNOSTIC_CODES, WORKOUT_DIAGNOSTICS_KEY } from '../../shared/workout-diagnostics.js';
+import { createFileDiagnosticsStorage, createWatchDiagnostics as createWorkoutDiagnostics, readWorkoutMemory, readWorkoutRuntimeInfo, normalizeWorkoutDiagnosticsEnabled, phoneFailureReason, WORKOUT_DIAGNOSTIC_CODES, WORKOUT_DIAGNOSTICS_KEY } from '../../shared/watch-diagnostics.js';
 import { createMemoryProbe } from '../../shared/memory-probe.js';
 import * as watchFiles from '@zos/fs';
 import { workoutToDayPlan } from '../../shared/workout-api-plan.js';

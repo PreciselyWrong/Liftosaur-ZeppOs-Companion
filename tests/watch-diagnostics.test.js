@@ -366,32 +366,8 @@ test('thin watch-diagnostics.js bundle excludes heavy-only identifiers and stays
   }
 });
 
-test('widget bundle size with thin watch-diagnostics.js (in-memory measurement)', async (t) => {
-  async function measureWidget(useThin) {
-    let contents = fs.readFileSync(path.join(root, 'data-widget/common/index.js'), 'utf8');
-    if (useThin) {
-      contents = contents.replace(
-        /import\s*\{([^}]*)\}\s*from\s*['"]\.\.\/\.\.\/shared\/workout-diagnostics\.js['"];/,
-        (_, specifiers) => `import {${specifiers.replace(/\bcreateWorkoutDiagnostics\b/, 'createWatchDiagnostics as createWorkoutDiagnostics')}} from '../../shared/watch-diagnostics.js';`
-      );
-    }
-    const result = await build({
-      ...MINIFY_OPTIONS,
-      stdin: {
-        contents,
-        resolveDir: path.join(root, 'data-widget/common'),
-        loader: 'js',
-      },
-      bundle: true,
-      write: false,
-      external: ['@zos/*'],
-      logLevel: 'silent',
-    });
-    return result.outputFiles[0].contents.length;
-  }
-
-  const currentBytes = await measureWidget(false);
-  const thinWidgetBytes = await measureWidget(true);
-  t.diagnostic(`widget with workout-diagnostics.js: ${currentBytes} bytes; widget with watch-diagnostics.js: ${thinWidgetBytes} bytes (saved ${currentBytes - thinWidgetBytes} bytes)`);
-  assert.ok(thinWidgetBytes < currentBytes, `expected widget with thin module (${thinWidgetBytes}) < widget with full module (${currentBytes})`);
+test('the Workout widget loads the thin recorder and never the full diagnostics module', () => {
+  const source = fs.readFileSync(path.join(root, 'data-widget/common/index.js'), 'utf8');
+  assert.match(source, /from '\.\.\/\.\.\/shared\/watch-diagnostics\.js'/);
+  assert.doesNotMatch(source, /shared\/workout-diagnostics\.js/);
 });
