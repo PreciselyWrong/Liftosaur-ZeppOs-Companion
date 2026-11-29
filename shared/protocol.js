@@ -10,6 +10,10 @@
  * (`{ unit, bar, sides, plates: [[weight, totalCount]] }` or
  * `{ unit, fixed: [weight] }`), and `entry.gymEquipment`, an index into it.
  * The reduced SYNC_WORKOUT_SETS_RESULT never carries them.
+ *
+ * When a watch opts in with `accept: 1` on GET_WORKOUT_NEXT, GET_WORKOUT_CURRENT
+ * or START_WORKOUT, the phone replies with `{ plan: { v: 1, rev, ... } }` (or
+ * `{ plan: null }` / `{ unchanged: true }`) encoded by `shared/compact-plan.js`.
  */
 
 export const PROTOCOL_VERSION = 3;

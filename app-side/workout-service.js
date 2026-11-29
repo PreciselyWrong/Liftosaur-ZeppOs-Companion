@@ -18,6 +18,8 @@ import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-setti
 import { parseWeightString, resolveEquipmentId } from '../shared/weight-rounding.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
 import { workoutSignature } from '../shared/protocol.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
+import { encodeCompactPlan } from '../shared/compact-plan.js';
 
 const LOADED_TYPES = ['plates', 'fixed'];
 const PRE_START_EQUIPMENT_TTL_MS = 120000;
@@ -267,6 +269,8 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
   let remoteSettings = null, remoteSettingsExp = -Infinity, remoteSettingsReq = null, settingsGen = 0;
   let lastFullNextSeq = null;
   let lastFull = null;
+  let lastCompactNext = null;
+  let lastCompact = null;
 
   function clearRemoteSettings() {
     settingsGen += 1;
@@ -281,6 +285,16 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
     clearRemoteSettings();
     lastFullNextSeq = null;
     lastFull = null;
+    lastCompactNext = null;
+    lastCompact = null;
+  }
+
+  function buildCompact(workout, isCurrent) {
+    const plan = encodeCompactPlan(workoutToDayPlan(workout, { isCurrent }));
+    const rev = workoutSignature(plan);
+    const detailsHash = workoutSignature(plan.d || null);
+    plan.rev = rev;
+    return { plan, rev, detailsHash };
   }
 
   function loadRemoteSettings() {
@@ -306,15 +320,50 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
     get mode() { return (catalogService && catalogService.mode) || 'CLOUD'; },
     listPrograms: () => catalogService.listPrograms(),
     getProgramOutline: (programId) => catalogService.getProgramOutline(programId),
-    async getNextWorkout(selection) {
+    async getNextWorkout(selection, options) {
       const full = await attachEquipment(await enrichDetails(await client.getNextWorkout(selection)));
-      lastFullNextSeq = full?.workout ? entrySequenceKey(full.workout) : null;
+      const w = full?.workout;
+      const seq = w ? entrySequenceKey(w) : null;
+      if (options?.compact) {
+        if (!w) {
+          lastCompactNext = null;
+          return { plan: null };
+        }
+        const { plan, detailsHash } = buildCompact(w, false);
+        lastCompactNext = seq !== null ? { seq, detailsHash } : null;
+        return { plan };
+      }
+      lastFullNextSeq = seq;
       return withProjection(full, 0);
     },
     async getCurrentWorkout(options) {
       const raw = await client.getCurrentWorkout();
       const w = raw && raw.workout;
       const seq = entrySequenceKey(w);
+      if (options?.compact) {
+        if (!w) return { plan: null };
+        const full = await attachEquipment(await enrichDetails(raw));
+        const fw = full.workout;
+        const fullSeq = entrySequenceKey(fw);
+        const { plan, rev, detailsHash } = buildCompact(fw, true);
+        if (options.includeSignature && typeof options.signature === 'string' && options.signature === rev) {
+          return { unchanged: true };
+        }
+        const canOmitDetails = Boolean(
+          Number.isFinite(options.knownStartTime)
+          && fw.startTime === options.knownStartTime
+          && fullSeq !== null
+          && lastCompact
+          && lastCompact.startTime === fw.startTime
+          && lastCompact.seq === fullSeq
+          && lastCompact.detailsHash === detailsHash
+        );
+        if (Number.isFinite(fw.startTime) && fullSeq !== null) {
+          lastCompact = { startTime: fw.startTime, seq: fullSeq, detailsHash };
+        }
+        if (canOmitDetails) delete plan.d;
+        return { plan };
+      }
       const canSlim = Boolean(
         options
         && Number.isFinite(options.knownStartTime)
@@ -346,9 +395,37 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
       const projected = withProjection(full, 0);
       return signature !== null ? { ...projected, signature } : projected;
     },
-    async startWorkout(payload) {
+    async startWorkout(payload, options) {
       clearRemoteSettings();
-      const res = await attachEquipment(await client.startRunningWorkout(payload));
+      const raw = await client.startRunningWorkout(payload);
+      if (options?.compact) {
+        const w = raw && raw.workout;
+        if (!w) {
+          lastCompactNext = null;
+          return { plan: null };
+        }
+        enrichDetails.pinWorkout(w.startTime);
+        const full = await attachEquipment(await enrichDetails(raw));
+        const fw = full.workout;
+        const seq = entrySequenceKey(fw);
+        const { plan, detailsHash } = buildCompact(fw, true);
+        const sameAsNext = Boolean(
+          Number.isFinite(fw.startTime)
+          && seq !== null
+          && lastCompactNext
+          && lastCompactNext.seq === seq
+          && lastCompactNext.detailsHash === detailsHash
+        );
+        lastCompactNext = null;
+        if (Number.isFinite(fw.startTime) && seq !== null) {
+          lastCompact = { startTime: fw.startTime, seq, detailsHash };
+        } else {
+          lastCompact = null;
+        }
+        if (sameAsNext) delete plan.d;
+        return { plan };
+      }
+      const res = await attachEquipment(raw);
       const w = res && res.workout;
       if (w) {
         enrichDetails.pinWorkout(w.startTime);
