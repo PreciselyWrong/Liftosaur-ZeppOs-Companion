@@ -1,6 +1,6 @@
 # Lifto user guide
 
-Lifto is an unofficial Liftosaur client for Amazfit watches. The current release is 0.5.15 beta. Start in demo mode if you want to try the controls before connecting an account.
+Lifto is an unofficial Liftosaur client for Amazfit watches. The current release is 0.5.16 beta. Start in demo mode if you want to try the controls before connecting an account.
 
 ## Choose your app
 
@@ -38,6 +38,22 @@ In the selected Lifto app's phone Settings, open **Workout display**:
 - **Plate breakdown** starts on. Turn it off to give the weight/target more space while keeping its unit visible. When you change the weight on the watch, the line under it is recalculated at once from your gym's equipment, which the phone reads from Liftosaur once when the workout starts: the plates for a plate-loaded exercise, or `USE 12 KG` when a fixed weight such as a dumbbell exists. A weight your equipment cannot make exactly shows the nearest loadable weights instead, for example `NEAR 60/62.5 KG`. If the phone could not read the equipment, the breakdown falls back to the bar and plates Liftosaur already proposed in this workout, and a weight those plates cannot make, or a fixed weight, shows only the unit.
 
 Preferences are configured separately for Companion and Workout. Reopen the watch app while connected to receive the latest settings. These options do not change the workout prescription or rest deadline.
+
+### Watch status
+
+The phone Settings show what the watch last reported: when, the lowest free memory seen with a plain verdict, how many exercise images were shown or refused for low memory, how many session saves failed, and the slowest save. It needs no diagnostics setting. If the verdict says memory is low, images are paused on the watch until memory recovers.
+
+### More options in Lifto Workout
+
+The Lifto Workout Settings add options that the watch keeps between launches. Each starts on today's behaviour:
+
+- **Memory mode**: Auto lets the watch shed images, halos and background checks as memory runs low. Light always keeps them off. Full always never sheds anything and may restart the watch on a model with little memory.
+- **Exercise image places** and **Preload**: choose where pictures appear (list, Info, Prepare) and whether the day's pictures load ahead.
+- **Rest**: halo glow, smooth or once-per-second countdown, vibration at the end of rest, and the early warning (off, 5, 8 or 10 seconds).
+- **Set screen**: hide the weight, reps or RPE buttons, the Info button or the clock. A set that needs a value typed in still shows its buttons.
+- **Sync and start**: how often the watch checks the phone for changes (normal, rare, only when you tap Sync) and whether to open straight on the next workout.
+
+Completed sets are always saved and sent whatever these options say. A change to the weight, reps or RPE buttons is saved a fraction of a second after your last tap and always before the set is completed.
 
 ## Pause, correct and synchronize
 
