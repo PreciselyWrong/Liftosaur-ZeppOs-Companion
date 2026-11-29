@@ -42,16 +42,25 @@ const FORMAT = 3;
 const LOG_MIN = 6_000;
 const HEADER = /^([A-Z])(\d{1,9}):([0-9a-f]{8}):/;
 
-function checksum(text) {
+function hash32(text) {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) {
     hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
   }
-  return (hash >>> 0).toString(16).padStart(8, '0');
+  return hash >>> 0;
 }
 
+function checksum(text) {
+  return hash32(text).toString(16).padStart(8, '0');
+}
+
+const eventHash = (event) => hash32(JSON.stringify(event)) | 0;
+
+const HAS_NON_ASCII = /[^\x00-\x7f]/;
 const NON_ASCII = /[^\x00-\x7f]/g;
-const ascii = (json) => json.replace(NON_ASCII, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const ascii = (json) => (HAS_NON_ASCII.test(json)
+  ? json.replace(NON_ASCII, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  : json);
 
 function encode(tag, body, sum = checksum(body)) {
   return `${tag}${body.length}:${sum}:${body}`;
@@ -218,7 +227,8 @@ function parseLegacy(raw) {
   };
 }
 
-const isPrefix = (short, long) => short.length <= long.length && short.every((event, index) => event === long[index]);
+const isPrefix = (short, long) => short.length <= long.length && short.every((hash, index) => hash === long[index]);
+const sameHashes = (a, b) => a.length === b.length && a.every((hash, index) => hash === b[index]);
 
 const message = (err) => err?.message || String(err);
 const note = (...parts) => console.log('[session-store]', ...parts);
@@ -237,12 +247,14 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
   };
   // What the files hold, as this run last wrote or read them; null until it knows.
   let disk = null;
-  // The newest session as JSON while the files could not store it.
+  // Shallow snapshot retained only while the files cannot store the latest state.
   let memory = null;
+  // Plan object and its copy identity `{ ref, seq, sum }` so recovery avoids re-parsing or re-writing it.
+  let knownPlan = null;
   // Set when a session file did not read: until a read shows no session this run has not handed
   // out, nothing is written over or removed.
   let blocked = false;
-  // The 0.5.15 value this run read: `{sum, events}`, the only one it may remove.
+  // The 0.5.15 value this run read: `{sum, hashes}`, the only one it may remove.
   let legacySeen = null;
   // The highest sequence number this run wrote, so no copy is written twice under one number.
   let lastSeq = 0;
@@ -279,7 +291,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
   };
 
   /** The newest restorable state in the files, and which slots must not be written over. */
-  function readDisk() {
+  function readDisk({ withSnapshot = false } = {}) {
     const unreadable = [];
     const copies = readCopies(unreadable);
     const log = readText(names.log, unreadable);
@@ -293,22 +305,43 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       cleared: null,
       planSlot: null,
       session: null,
+      snapshot: null,
     };
     if (unreadable.length) return found;
     const lines = typeof log === 'string' ? log.split('\n') : [];
     for (const copy of copies) {
       const value = valueOf(copy);
+      copy.body = null;
+      copy.value = null;
       if (value?.cleared) {
-        found.newest = copy;
-        found.cleared = value;
+        found.newest = { kind: copy.kind, slot: copy.slot };
+        found.cleared = { l: value.l };
         return found;
       }
       const plan = copy.kind === 'P'
         ? copy
         : copies.find((other) => other.kind === 'P' && other.seq === value?.p && other.sum === value?.ph);
-      if (!plan || !valueOf(plan)?.plan || !Array.isArray(value.j)) continue;
-      const events = value.j.map((event) => JSON.stringify(event));
-      const baseSize = events.join(',').length;
+      if (!plan || !Array.isArray(value?.j)) continue;
+      let planObj;
+      if (knownPlan && plan.seq === knownPlan.seq && plan.sum === knownPlan.sum) {
+        planObj = knownPlan.ref;
+      } else {
+        const planValue = plan === copy ? value : valueOf(plan);
+        if (!planValue?.plan) continue;
+        planObj = planValue.plan;
+      }
+      plan.body = null;
+      plan.value = null;
+      const hashes = [];
+      const journal = withSnapshot ? [] : null;
+      let baseSize = 0;
+      for (let i = 0; i < value.j.length; i++) {
+        const event = value.j[i];
+        const text = JSON.stringify(event);
+        baseSize += text.length + (i > 0 ? 1 : 0);
+        hashes.push(hash32(text) | 0);
+        if (journal) journal.push(event);
+      }
       let sync = syncParts(value.s);
       let { t: startedAt } = value;
       let index = 0;
@@ -316,31 +349,43 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
         const checked = verified(line, 'R');
         const record = checked && parsed(checked.body);
         if (!record || record.b !== copy.seq || record.h !== copy.sum || record.i !== index) continue;
-        if (!Number.isSafeInteger(record.k) || record.k < 0 || record.k > events.length || !Array.isArray(record.a)) continue;
-        events.length = record.k;
-        for (const event of record.a) events.push(JSON.stringify(event));
+        if (!Number.isSafeInteger(record.k) || record.k < 0 || record.k > hashes.length || !Array.isArray(record.a)) continue;
+        hashes.length = record.k;
+        if (journal) journal.length = record.k;
+        for (const event of record.a) {
+          hashes.push(eventHash(event));
+          if (journal) journal.push(event);
+        }
         sync = applySyncChange(sync, record);
         if ('t' in record) startedAt = record.t;
         index += 1;
       }
       Object.assign(found, {
-        newest: copy,
+        newest: { kind: copy.kind, slot: copy.slot },
         planSlot: plan.slot,
         session: {
           seq: copy.seq,
           sum: copy.sum,
           planSeq: plan.seq,
           planSum: plan.sum,
-          plan: plan.value.plan,
-          events,
-          // The journal objects last saved, so an unchanged event is found without serialising it.
-          refs: [],
+          plan: planObj,
+          hashes,
+          // The journal objects last handed out or saved, so an unchanged event is found without serialising it.
+          refs: journal ? journal.slice() : [],
           sync,
           startedAt: JSON.stringify(startedAt ?? null),
           logIndex: index,
           baseSize,
           legacySum: value.l,
         },
+        snapshot: withSnapshot
+          ? {
+              plan: planObj,
+              journal,
+              startedAt: startedAt ?? null,
+              sync: Object.keys(sync).length ? JSON.parse(syncText(sync)) : defaultSync(planObj),
+            }
+          : null,
       });
       return found;
     }
@@ -353,13 +398,6 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     return found.stateSeqs[0] <= found.stateSeqs[1] ? 0 : 1;
   }
 
-  const snapshotOf = (session) => ({
-    plan: session.plan,
-    journal: session.events.map((event) => JSON.parse(event)),
-    startedAt: JSON.parse(session.startedAt),
-    sync: Object.keys(session.sync).length ? JSON.parse(syncText(session.sync)) : defaultSync(session.plan),
-  });
-
   /** The old value with its checksum, or null when there is none or it is not a session. */
   function readLegacy() {
     if (!legacy) return null;
@@ -368,8 +406,8 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       if (!raw) return null;
       const snapshot = parseLegacy(raw);
       if (!snapshot) return null;
-      const events = snapshot.journal.map((event) => JSON.stringify(event));
-      return { snapshot, sum: rawSum(raw), events };
+      const hashes = snapshot.journal.map(eventHash);
+      return { snapshot, sum: rawSum(raw), hashes };
     } catch (err) {
       note('old snapshot unreadable:', message(err));
       return null;
@@ -423,34 +461,38 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
    * Stores the whole state in one write: with the plan in the free plan slot when the plan
    * changed, else in the free state slot with a reference to the plan copy.
    */
-  function writeState(plan, events, refs, sync, startedAt) {
+  function writeState(plan, journal, hashes, sync, startedAt) {
     const known = disk.session && disk.session.plan === plan ? disk.session : null;
     const seq = Math.max(disk.maxSeq, lastSeq) + 1;
     lastSeq = seq;
-    const journalText = events.join(',');
-    const state = `"j":[${journalText}],"s":${syncText(sync)},"t":${startedAt}`
-      + `${legacySeen ? `,"l":"${legacySeen.sum}"` : ''}`;
+    const journalText = JSON.stringify(journal);
+    const baseSize = Math.max(0, journalText.length - 2);
+    const prefix = known
+      ? `{"v":${FORMAT},"seq":${seq},"p":${known.planSeq},"ph":"${known.planSum}"`
+      : `{"v":${FORMAT},"seq":${seq},"plan":${JSON.stringify(plan)}`;
+    let body = ascii(
+      `${prefix},"j":${journalText},"s":${syncText(sync)},"t":${startedAt}`
+      + `${legacySeen ? `,"l":"${legacySeen.sum}"` : ''}}`
+    );
+    const sum = checksum(body);
+    const encoded = encode(known ? 'S' : 'P', body, sum);
+    body = null;
     const stateSeqs = [...disk.stateSeqs];
     let planSlot = disk.planSlot;
     let newest;
     let planCopy;
-    let body;
-    let sum;
     if (known) {
       const slot = freeStateSlot(disk);
-      body = ascii(`{"v":${FORMAT},"seq":${seq},"p":${known.planSeq},"ph":"${known.planSum}",${state}}`);
-      sum = checksum(body);
-      files.write(names.state[slot], encode('S', body, sum));
+      files.write(names.state[slot], encoded);
       stateSeqs[slot] = seq;
       newest = { kind: 'S', slot };
       planCopy = { planSeq: known.planSeq, planSum: known.planSum };
     } else {
       planSlot = disk.planSlot === null ? 0 : 1 - disk.planSlot;
-      body = ascii(`{"v":${FORMAT},"seq":${seq},"plan":${JSON.stringify(plan)},${state}}`);
-      sum = checksum(body);
-      files.write(names.plan[planSlot], encode('P', body, sum));
+      files.write(names.plan[planSlot], encoded);
       newest = { kind: 'P', slot: planSlot };
       planCopy = { planSeq: seq, planSum: sum };
+      knownPlan = { ref: plan, seq, sum };
     }
     // Lines name the copy they extend, so older lines may stay: a plan change, one write, empties
     // the log only when it is half full; a fold empties it.
@@ -469,13 +511,23 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       cleared: null,
       planSlot,
       session: {
-        ...planCopy, seq, sum, plan, events, refs, sync, startedAt, logIndex: 0, baseSize: journalText.length, legacySum: null,
+        ...planCopy,
+        seq,
+        sum,
+        plan,
+        hashes,
+        refs: journal.slice(),
+        sync,
+        startedAt,
+        logIndex: 0,
+        baseSize,
+        legacySum: null,
       },
     };
     if (legacySeen) {
       // The old value goes only once the files give back what was just written, and it with it.
       const check = readDisk().session;
-      if (!check || check.seq !== seq || check.events.join(',') !== journalText) {
+      if (!check || check.seq !== seq || !sameHashes(check.hashes, hashes)) {
         throw new Error('stored session did not read back');
       }
       if (legacySeen) legacySeen.replaced = true;
@@ -489,31 +541,35 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     const startedText = JSON.stringify(startedAt);
     try {
       if (!writable()) {
-        memory = JSON.stringify({ plan, journal, startedAt, sync: sync || defaultSync(plan) });
+        memory = { plan, journal: journal.slice(), startedAt, sync: sync ? { ...sync } : defaultSync(plan) };
         return false;
       }
-      // While an old value is still on the watch, a whole copy first says the files replace it.
+      // While an old value is still on the watch, or after a failed write, a whole state copy
+      // repairs any partial log write (reusing the known plan copy without rewriting the plan).
       const current = memory === null && !(legacySeen && !legacySeen.replaced) && disk.session?.plan === plan
         ? disk.session
         : null;
-      let events;
       if (current) {
         // Events are replaced, never edited, so an event saved before is found by identity; one
-        // that is not is compared by its text.
+        // that is not is compared by its hash.
         let keep = 0;
-        const limit = Math.min(journal.length, current.events.length);
+        const limit = Math.min(journal.length, current.hashes.length);
         while (keep < limit) {
           const event = journal[keep];
           if (current.refs[keep] !== event) {
-            if (JSON.stringify(event) !== current.events[keep]) break;
+            if (eventHash(event) !== current.hashes[keep]) break;
             current.refs[keep] = event;
           }
           keep += 1;
         }
-        const added = journal.slice(keep).map((event) => JSON.stringify(event));
+        const addedCount = journal.length - keep;
         const syncFields = syncChange(current.sync, parts);
         const startChanged = startedText !== current.startedAt;
-        if (keep === current.events.length && added.length === 0 && !syncFields && !startChanged) return true;
+        if (keep === current.hashes.length && addedCount === 0 && !syncFields && !startChanged) {
+          memory = null;
+          return true;
+        }
+        const added = addedCount > 0 ? journal.slice(keep).map((event) => JSON.stringify(event)) : [];
         const line = `\n${encode('R', ascii(
           `{"b":${current.seq},"h":"${current.sum}","i":${current.logIndex},"k":${keep},"a":[${added.join(',')}]`
           + `${syncFields}${startChanged ? `,"t":${startedText}` : ''}}`
@@ -521,33 +577,42 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
         if (disk.logLength + line.length <= Math.max(LOG_MIN, current.baseSize)) {
           files.append(names.log, line);
           disk.logLength += line.length;
-          current.events.length = keep;
-          current.events.push(...added);
+          current.hashes.length = keep;
+          for (const text of added) current.hashes.push(hash32(text) | 0);
           current.refs.length = keep;
-          current.refs.push(...journal.slice(keep));
+          for (let i = keep; i < journal.length; i++) current.refs.push(journal[i]);
           Object.assign(current, { sync: parts, startedAt: startedText, logIndex: current.logIndex + 1 });
+          memory = null;
           return true;
         }
-        events = [...current.events.slice(0, keep), ...added];
+        const nextHashes = current.hashes.slice(0, keep);
+        for (const text of added) nextHashes.push(hash32(text) | 0);
+        writeState(plan, journal, nextHashes, parts, startedText);
       } else {
-        events = journal.map((event) => JSON.stringify(event));
+        writeState(plan, journal, journal.map(eventHash), parts, startedText);
       }
-      writeState(plan, events, journal.slice(), parts, startedText);
       memory = null;
       return true;
     } catch (err) {
       note('write failed:', message(err));
       // A write may have landed partly or not at all: the next save reads the files again and
-      // writes a whole state to a slot that holds nothing newer.
+      // appends or folds onto what actually landed without retaining a serialized copy.
       disk = null;
-      memory = JSON.stringify({ plan, journal, startedAt, sync: sync || defaultSync(plan) });
+      memory = { plan, journal: journal.slice(), startedAt, sync: sync ? { ...sync } : defaultSync(plan) };
       return false;
     }
   }
 
   function load() {
-    if (memory !== null && !blocked) return JSON.parse(memory);
-    const found = readDisk();
+    if (memory !== null && !blocked) {
+      return {
+        plan: memory.plan,
+        journal: memory.journal.slice(),
+        startedAt: memory.startedAt,
+        sync: { ...memory.sync },
+      };
+    }
+    const found = readDisk({ withSnapshot: true });
     if (found.unreadable.length) {
       note('read failed:', found.unreadable.join(', '));
       blocked = true;
@@ -559,6 +624,11 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     // Whatever this returns is what the caller now holds, so later saves may write over it.
     blocked = false;
     memory = null;
+    const snapshot = found.snapshot;
+    found.snapshot = null;
+    if (found.session) {
+      knownPlan = { ref: found.session.plan, seq: found.session.planSeq, sum: found.session.planSum };
+    }
     // Keeps the plan this run wrote, so the next save still knows it is unchanged.
     if (!(disk?.session && found.session && disk.session.seq === found.session.seq
       && disk.session.logIndex === found.session.logIndex)) {
@@ -567,7 +637,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     const old = readLegacy();
     if (old) {
       const replacedBy = found.session ? found.session.legacySum : found.cleared?.l;
-      if (replacedBy === old.sum || (found.session && isPrefix(old.events, found.session.events))) {
+      if (replacedBy === old.sum || (found.session && isPrefix(old.hashes, found.session.hashes))) {
         // The files hold this value's gestures or cleared them: it goes with the next copy or clear.
         legacySeen = { ...old, replaced: replacedBy === old.sum };
       } else {
@@ -576,7 +646,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
         return old.snapshot;
       }
     }
-    return found.session ? snapshotOf(disk.session) : null;
+    return snapshot;
   }
 
   function remove(name) {
@@ -592,6 +662,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
   /** True once no file or old value can bring the session back. */
   function clear() {
     memory = null;
+    knownPlan = null;
     if (!blocked) disk = null;
     if (!writable()) {
       disk = null;

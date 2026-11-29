@@ -5,6 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import v8 from 'node:v8';
 
 import { createMemoryStorageAdapter, createSessionStore } from '../shared/session-storage.js';
 import { createWorkoutController } from '../shared/workout-controller.js';
@@ -330,4 +331,102 @@ test('clearing a session also removes a 0.5.15 value still on the watch', () => 
   store.clear();
   assert.equal(legacy.value, null);
   assert.equal(createSessionStore(files, { legacy }).load(), null);
+});
+
+function heapSnapshotText() {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const stream = v8.getHeapSnapshot();
+    stream.on('data', (chunk) => chunks.push(chunk));
+    stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    stream.on('error', reject);
+  });
+}
+
+function buildEncodedSessionFiles() {
+  const seedFiles = createMemoryStorageAdapter();
+  const seedStore = createSessionStore(seedFiles);
+  const plan = planNamed('RAW_PLAN_BODY_CHECK', 4);
+  const journal = [
+    { type: 'START_WORKOUT', timestamp: 1000, tag: 'EVENT_JSON_CHECK_0' },
+    { type: 'ADJUST_WEIGHT', timestamp: 2000, tag: 'EVENT_JSON_CHECK_1' },
+    { type: 'COMPLETE_SET', timestamp: 3000, tag: 'EVENT_JSON_CHECK_2' },
+  ];
+  assert.equal(seedStore.save({ plan, journal, startedAt: 1000, sync: direct(0) }), true);
+  return new Map(seedFiles.files);
+}
+
+test('load does not retain raw file bodies or per-event JSON strings in memory', async () => {
+  // Copy encoded strings into a read-once Map so the test adapter itself does not retain them.
+  const onDisk = buildEncodedSessionFiles();
+  const store = createSessionStore({
+    read: (name) => {
+      const value = onDisk.get(name) ?? null;
+      onDisk.delete(name);
+      return value === null ? null : `${value}`;
+    },
+    write() {},
+    append() {},
+    remove() {},
+  });
+
+  const loaded = store.load();
+  // Clear V8's RegExp.input static slot so the last regex match in verified() does not pin the file string.
+  /x/.test('x');
+  const { strings } = JSON.parse(await heapSnapshotText());
+  assert.equal(loaded.plan.dayName, 'RAW_PLAN_BODY_CHECK');
+  assert.equal(loaded.journal.length, 3);
+  assert.equal(
+    strings.some((s) => s.includes('RAW_PLAN_BODY_CHECK') && s.includes('"seq":1')),
+    false,
+    'raw plan file body must not be retained'
+  );
+  assert.equal(
+    strings.some((s) => s.includes('EVENT_JSON_CHECK_0') && s.includes('"START_WORKOUT"')),
+    false,
+    'per-event JSON strings must not be retained'
+  );
+  assert.equal(store.hasSession !== undefined, true);
+});
+
+test('a failed write neither serializes the plan nor forces a plan rewrite on recovery', () => {
+  const files = createRecordingFiles();
+  let failing = false;
+  const flaky = {
+    read: files.read,
+    remove: files.remove,
+    write: (name, data) => { if (failing) throw new Error('out of memory'); files.write(name, data); },
+    append: (name, data) => { if (failing) throw new Error('out of memory'); files.append(name, data); },
+  };
+  const store = createSessionStore(flaky);
+  let planSerializations = 0;
+  const plan = planNamed('Mardi', 6);
+  Object.defineProperty(plan, 'probe', {
+    enumerable: true,
+    get() {
+      planSerializations += 1;
+      return 1;
+    },
+  });
+
+  const journal = [{ type: 'START_WORKOUT', timestamp: 1000 }];
+  assert.equal(store.save({ plan, journal: [...journal], startedAt: 1000, sync: direct(0) }), true);
+  assert.equal(planSerializations, 1, 'initial save serializes the plan once');
+
+  failing = true;
+  journal.push(tap(1));
+  assert.equal(store.save({ plan, journal: [...journal], startedAt: 1000, sync: direct(0) }), false);
+  journal.push(tap(2));
+  assert.equal(store.save({ plan, journal: [...journal], startedAt: 1000, sync: direct(0) }), false);
+  assert.equal(planSerializations, 1, 'failed saves must not serialize the plan');
+  assert.equal(store.load().journal.length, 3);
+
+  failing = false;
+  const opsBeforeRecovery = files.ops.length;
+  journal.push(tap(3));
+  assert.equal(store.save({ plan, journal: [...journal], startedAt: 1000, sync: direct(0) }), true);
+  const recoveryOps = files.ops.slice(opsBeforeRecovery);
+  assert.equal(planSerializations, 1, 'recovery must not re-serialize the plan');
+  assert.equal(recoveryOps.some((op) => op.name.includes('-plan-')), false, 'recovery must not rewrite the plan file');
+  assert.equal(createSessionStore(filesOver(files.disk)).load().journal.length, 4);
 });
