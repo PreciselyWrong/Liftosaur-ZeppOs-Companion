@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, WORKOUT_DIAGNOSTIC_CODES, formatWorkoutDiagnostics } from '../shared/workout-diagnostics.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
+import { WATCH_OPTIONS } from '../shared/watch-options.js';
 
 const source = fs.readFileSync(path.join(process.cwd(), 'setting', 'index.js'), 'utf8');
 const appSideSource = fs.readFileSync(path.join(process.cwd(), 'app-side', 'index.js'), 'utf8');
@@ -33,6 +34,8 @@ async function loadPage(edit = (text) => text) {
   return page;
 }
 const settingsPage = await loadPage();
+// The base controls without the watch option sections, which have their own tests below.
+const basePage = await loadPage((text) => text.replace(/const WIRED_OPTIONS = \[[^\]]*\];/, 'const WIRED_OPTIONS = [];'));
 
 function loadSettings(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -107,7 +110,7 @@ test('exercise images are opt-in and preserve the saved preference', () => {
 });
 
 test('every yes/no setting is a Toggle and only multi-value settings are dropdowns', () => {
-  const { tree, selects } = renderSettings();
+  const { tree, selects } = renderSettings({}, basePage);
 
   assert.deepEqual(collect(tree, 'Toggle').map(({ props }) => props.label), YES_NO_SETTINGS.map(([label]) => label));
   for (const { props } of selects) assert.ok(props.options.length > 2, props.label);
@@ -158,7 +161,7 @@ test('Workout display switches preserve defaults and save each independent choic
 });
 
 test('every dropdown shows its current choice and persists a string value', () => {
-  const { selects, writes } = renderSettings();
+  const { selects, writes } = renderSettings({}, basePage);
 
   assert.deepEqual(selects.map(({ props }) => props.value), ['5', '120']);
   assert.deepEqual(selects.map(({ props }) => props.options.length), [4, 4]);
@@ -182,7 +185,7 @@ test('settings are grouped in topic sections, most used first', () => {
     children.filter(({ type }) => CONTROL_TYPES.includes(type)).map(({ props }) => props.label).join(', '),
   ]);
 
-  assert.deepEqual(layout(renderSettings().tree), [
+  assert.deepEqual(layout(renderSettings({}, basePage).tree), [
     ['Connection', 'Liftosaur API key'],
     ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
@@ -194,7 +197,7 @@ test('settings are grouped in topic sections, most used first', () => {
     apiKey: 'lftsk_example_key',
     [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true',
     [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify({ version: 1, events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }] }),
-  }).tree), [
+  }, basePage).tree), [
     ['Connection', 'Liftosaur API key, Disconnect'],
     ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
@@ -208,7 +211,7 @@ test('each explained control has one identically styled helper right below it', 
   const { tree } = renderSettings({
     [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true',
     [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify({ version: 1, events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }] }),
-  });
+  }, basePage);
   const helpers = new Map([
     ['Liftosaur API key', 'Find your API key in Liftosaur.'],
     ['Ready countdown: 5 sec', 'Counts down before a timed set starts.'],
@@ -271,7 +274,7 @@ test('phone settings show watch diagnostic steps only after a sanitized report a
     version: 1,
     events: [{ at: 1_000, code: WORKOUT_DIAGNOSTIC_CODES.SET_TAP }],
   });
-  const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: report });
+  const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: report }, basePage);
   const diagnostics = sections(tree).find(([title]) => title.children[0] === 'Diagnostics');
 
   assert.equal(tree.children[0].length, 6);
@@ -437,9 +440,35 @@ test('Watch status verdict follows the memory governor thresholds', () => {
   assert.deepEqual(verdict(100), ['Critical: under 160 KB, images are paused']);
 });
 
-test('Watch status shows one helper line until the watch has reported, and says it needs diagnostics', () => {
+test('Watch status shows one helper line until the watch has reported, and needs no diagnostics', () => {
   const lines = texts(watchStatus(renderSettings().tree));
-  assert.deepEqual(lines, ['Watch status', 'The watch has not reported yet. It sends this after a workout while Record watch diagnostics is on.']);
+  assert.deepEqual(lines, ['Watch status', 'The watch has not reported yet. Open Lifto on the watch to send its status.']);
+});
+
+test('Watch status and About work with Record watch diagnostics off, and count failed session saves', () => {
+  const health = { ...HEALTH_REPORT.health, run: { ...HEALTH_REPORT.health.run, saveFailures: 2, saveFailure: 'write' } };
+  const stored = JSON.stringify({ version: 1, events: [], details: { runtime: { appVersion: '0.5.16', appCode: 52 } }, health });
+  const { tree } = renderSettings({ [WORKOUT_DIAGNOSTICS_KEY]: stored });
+  assert.equal(toggle(tree, 'Record watch diagnostics').props.value, false);
+  const lines = texts(watchStatus(tree));
+  assert.ok(lines.includes('Lowest free memory: 200 KB'), lines.join('|'));
+  assert.ok(lines.includes('Session saves that failed: 2'), lines.join('|'));
+  assert.ok(texts(tree).includes('Lifto watch app 0.5.16 (build 52)'));
+  assert.equal(texts(tree).includes('Recent watch steps'), false, 'the step log stays hidden');
+  const none = texts(watchStatus(renderSettings({ [WORKOUT_DIAGNOSTICS_KEY]: JSON.stringify({ ...JSON.parse(stored), health: HEALTH_REPORT.health }) }).tree));
+  assert.ok(none.includes('Session saves that failed: 0'), none.join('|'));
+});
+
+test('turning Record watch diagnostics off deletes the step log and keeps the health summary', () => {
+  const report = JSON.stringify({ ...HEALTH_REPORT, details: { runtime: { appVersion: '0.5.16', appCode: 52 } } });
+  const { tree, values } = renderSettings({ [WORKOUT_DIAGNOSTICS_ENABLED_KEY]: 'true', [WORKOUT_DIAGNOSTICS_KEY]: report });
+  toggle(tree, 'Record watch diagnostics').props.onChange(false);
+  const kept = JSON.parse(values.get(WORKOUT_DIAGNOSTICS_KEY));
+  assert.deepEqual(kept.events, []);
+  assert.equal(kept.health.run.imageRequests, 12);
+  assert.equal(kept.details.runtime.appVersion, '0.5.16');
+  const status = texts(watchStatus(renderSettings({ [WORKOUT_DIAGNOSTICS_KEY]: values.get(WORKOUT_DIAGNOSTICS_KEY) }).tree));
+  assert.ok(status.includes('Images: 12 requested, 5 refused for low memory, 1 failed'));
 });
 
 test('the memory, speed and diagnostics options say what they cost', () => {
@@ -499,7 +528,7 @@ test('the About line names the watch build the watch reported, and does not inve
 });
 
 test('an option the watch does not read yet is not rendered, a wired one is and saves a normalized string', async () => {
-  const unwired = renderSettings();
+  const unwired = renderSettings({}, basePage);
   assert.equal(collect(unwired.tree, 'Select').some(({ props }) => props.label.startsWith('Memory mode')), false);
   assert.equal(collect(unwired.tree, 'Toggle').some(({ props }) => props.label === 'Rest halo'), false);
 
@@ -515,4 +544,45 @@ test('an option the watch does not read yet is not rendered, a wired one is and 
   halo.props.onChange(false);
   assert.deepEqual(wired.writes, [['memoryMode', 'auto'], ['memoryMode', 'full'], ['restHalo', 'false']]);
   assert.equal(collect(wired.tree, 'Toggle').some(({ props }) => props.label === 'Rest vibration'), false);
+});
+
+test('the settings page lists every watch option, in its group, with its helper text', () => {
+  const { tree } = renderSettings();
+  const titles = sections(tree).map(([title]) => title.children[0]);
+  assert.deepEqual(titles, [
+    'Connection', 'Watch status', 'Sets and rest', 'Workout display', 'Memory', 'Exercise image places', 'Rest',
+    'Set screen', 'Sync and start', 'Diagnostics', 'About',
+  ]);
+  const controls = [...collect(tree, 'Select'), ...collect(tree, 'Toggle')].length;
+  const base = [...collect(renderSettings({}, basePage).tree, 'Select'), ...collect(renderSettings({}, basePage).tree, 'Toggle')].length;
+  assert.equal(controls - base, WATCH_OPTIONS.length, 'one control per option');
+  for (const text of ['Vibrates shortly before rest ends.', 'Hiding it frees a little memory. A set that needs it still shows it.', 'Skips program browsing and opens your next workout.']) {
+    assert.ok(texts(tree).includes(text), text);
+  }
+});
+
+test('on the fully wired page every option control has exactly one helper below it, styled like every other helper', () => {
+  const optionTitles = ['Memory', 'Exercise image places', 'Rest', 'Set screen', 'Sync and start'];
+  const baseHelperStyle = (() => {
+    const { tree } = renderSettings({}, basePage);
+    const children = sections(tree).find(([title]) => title.children[0] === 'Sets and rest');
+    const index = children.findIndex((node) => node.props?.label === 'Ready countdown: 5 sec');
+    return children[index + 1].props;
+  })();
+  let controls = 0;
+  for (const children of sections(renderSettings().tree)) {
+    if (!optionTitles.includes(children[0].children[0])) continue;
+    children.forEach((node, index) => {
+      if (!CONTROL_TYPES.includes(node.type)) return;
+      controls += 1;
+      assert.ok(node.props.label && node.props.label.trim(), 'a control has a label');
+      const next = children[index + 1];
+      assert.equal(next?.type, 'Text', `${node.props.label} has a helper below it`);
+      assert.ok(next.children.length === 1 && typeof next.children[0] === 'string' && next.children[0].trim(), `${node.props.label}: non-empty helper text`);
+      assert.deepEqual(next.props, baseHelperStyle, `${node.props.label}: helper styled like the others`);
+      const after = children[index + 2];
+      assert.ok(!after || CONTROL_TYPES.includes(after.type) || after.type !== 'Text', `${node.props.label}: one helper only`);
+    });
+  }
+  assert.equal(controls, WATCH_OPTIONS.length, 'one control per option');
 });

@@ -218,6 +218,7 @@ for (const product of ['page', 'data-widget']) {
       const exerciseInfoPages = makePages;
       const redraw = () => {};
       let accountSettings = { exerciseImages: true };
+      const watchOptions = { imagesInInfo: 'true' };
       let imageState = { status: 'loading', src: null };
       const exerciseImages = { get: () => imageState };
       const memoryGovernor = { allowsImageDecode: () => true };
@@ -362,6 +363,7 @@ for (const product of ['page', 'data-widget']) {
       const exerciseInfoPages = realExerciseInfoPages;
       const redraw = () => calls.push(['redraw']);
       let accountSettings = { exerciseImages: true };
+      const watchOptions = { imagesInInfo: 'true' };
       let imageState = { status: 'loading', src: null };
       const exerciseImages = { get: () => imageState };
       const memoryGovernor = { allowsImageDecode: () => true };

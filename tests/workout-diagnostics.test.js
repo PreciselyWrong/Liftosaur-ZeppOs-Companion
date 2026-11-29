@@ -294,6 +294,7 @@ test('summarizeWorkoutHealth keeps only the plain run numbers and the installed 
     health: { version: 1, seq: 1, unclean: 0, run: { at: 5000, minFree: 200_000, imageRequests: 4, imageRefusals: 1, saveWorstMs: 90, journal: 3 } },
   }), {
     at: 5000, minFree: 200_000, imageRequests: 4, imageRefusals: 1, imageFailures: undefined,
-    saveWorstMs: 90, renderWorstMs: undefined, appVersion: '0.5.15', appCode: 51,
+    saveWorstMs: 90, renderWorstMs: undefined, saveFailures: undefined, saveFailure: undefined,
+    appVersion: '0.5.15', appCode: 51,
   });
 });

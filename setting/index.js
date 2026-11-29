@@ -1,7 +1,7 @@
 import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
-import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, summarizeWorkoutHealth } from '../shared/workout-diagnostics.js';
+import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, summarizeWorkoutHealth, withoutDiagnosticSteps } from '../shared/workout-diagnostics.js';
 import { MEMORY_THRESHOLDS } from '../shared/memory-governor.js';
 import { WATCH_OPTIONS, normalizeWatchOptions } from '../shared/watch-options.js';
 
@@ -54,9 +54,14 @@ const BYTES_PER_KB = 1024;
 
 // Options the watch app already reads. The rest are stored and sent to the watch but have no effect
 // there yet, so they stay hidden until the watch code reads them and their name is added here.
-const WIRED_OPTIONS = [];
+const WIRED_OPTIONS = [
+  'memoryMode', 'imagesInList', 'imagesInInfo', 'imagesInPrepare', 'imagePreload', 'restHalo', 'smoothCountdown',
+  'restVibration', 'restWarning', 'showRpeStepper', 'showRepsStepper', 'showWeightStepper', 'showInfoButton',
+  'showClock', 'syncMode', 'startOnNextWorkout',
+];
 const bool = (label, helper) => ({ label, helper });
 const choice = (label, helper, ...choices) => ({ label, helper, options: choices.map(([name, value]) => ({ name, value })) });
+const STEPPER_HELPER = 'Hiding it frees a little memory. A set that needs it still shows it.';
 const OPTION_GROUPS = [
   ['Memory', {
     memoryMode: choice('Memory mode', 'Auto sheds images and effects when the watch is low on memory; Full always never does, and the watch may restart.',
@@ -75,11 +80,11 @@ const OPTION_GROUPS = [
     restWarning: choice('Early warning', 'Vibrates shortly before rest ends.', ['Off', 'off'], ['5 sec', '5'], ['8 sec', '8'], ['10 sec', '10']),
   }],
   ['Set screen', {
-    showRpeStepper: bool('RPE stepper', 'Hiding it frees a little watch memory.'),
-    showRepsStepper: bool('Reps stepper', 'Hiding it frees a little watch memory.'),
-    showWeightStepper: bool('Weight stepper', 'Hiding it frees a little watch memory.'),
+    showRpeStepper: bool('RPE stepper', STEPPER_HELPER),
+    showRepsStepper: bool('Reps stepper', STEPPER_HELPER),
+    showWeightStepper: bool('Weight stepper', STEPPER_HELPER),
     showInfoButton: bool('Info button', 'Opens the exercise notes and pictures.'),
-    showClock: bool('Clock', 'Redrawn every minute.'),
+    showClock: bool('Clock', 'Redrawn every minute. The sync status always stays.'),
   }],
   ['Sync and start', {
     syncMode: choice('Check the phone for changes', 'Rare saves battery; Only when I tap checks just when you ask.',
@@ -189,8 +194,8 @@ function section(title, description, children) {
 }
 
 function watchStatusLines(summary) {
-  if (!summary) return [helperText('The watch has not reported yet. It sends this after a workout while Record watch diagnostics is on.')];
-  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs } = summary;
+  if (!summary) return [helperText('The watch has not reported yet. Open Lifto on the watch to send its status.')];
+  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, saveFailures } = summary;
   return [
     ...(Number.isSafeInteger(at) ? [bodyText(`Last report: ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`)] : []),
     ...(Number.isSafeInteger(minFree)
@@ -198,6 +203,7 @@ function watchStatusLines(summary) {
       : []),
     bodyText(`Images: ${imageRequests || 0} requested, ${imageRefusals || 0} refused for low memory, ${imageFailures || 0} failed`),
     ...(Number.isSafeInteger(saveWorstMs) ? [bodyText(`Slowest set save: ${saveWorstMs} ms`)] : []),
+    bodyText(`Session saves that failed: ${saveFailures || 0}`),
   ];
 }
 
@@ -433,7 +439,11 @@ AppSettingsPage({
             normalize: normalizeWorkoutDiagnosticsEnabled,
             helper: 'Adds a write on each tap, for troubleshooting. Open this Lifto app on the watch to apply the change.',
             onSaved: (enabled) => {
-              if (!enabled) storage.removeItem(WORKOUT_DIAGNOSTICS_KEY);
+              if (enabled) return;
+              // The step log goes; the health summary stays, it is counters and memory figures only.
+              const kept = withoutDiagnosticSteps(storage.getItem(WORKOUT_DIAGNOSTICS_KEY));
+              if (kept) storage.setItem(WORKOUT_DIAGNOSTICS_KEY, kept);
+              else storage.removeItem(WORKOUT_DIAGNOSTICS_KEY);
             },
           }),
           ...(this.state.workoutDiagnosticsEnabled ? diagnosticsReport(storage.getItem(WORKOUT_DIAGNOSTICS_KEY)) : []),

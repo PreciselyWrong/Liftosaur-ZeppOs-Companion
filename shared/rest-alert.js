@@ -8,12 +8,18 @@
  * Platform independent: runs under Node and Zepp OS DataWidget / Mini Program.
  */
 
-export function createRestAlertTracker({ warningSeconds = 8, overtimeStepSeconds = 30 } = {}) {
+export function createRestAlertTracker({ warningSeconds: initialWarningSeconds = 8, overtimeStepSeconds = 30 } = {}) {
+  let warningSeconds = initialWarningSeconds;
   let lastAlertedWarningEndsAt = null;
   let lastAlertedRestEndsAt = null;
   let lastAlertedOvertimeStep = -1;
 
   return {
+    // The warning distance can change mid-rest: what was already alerted must be remembered.
+    setWarningSeconds(seconds) {
+      warningSeconds = seconds;
+    },
+
     reset() {
       lastAlertedWarningEndsAt = null;
       lastAlertedRestEndsAt = null;

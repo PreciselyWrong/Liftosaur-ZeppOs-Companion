@@ -108,6 +108,7 @@ function renderer(product, setsCount = 2) {
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
     memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
+    stepperSaveTimer: null, heldSteppers: null, hiddenSteppers: {},
   };
   vm.createContext(env);
   const configStart = source.indexOf('const workoutDiagnostics = createWorkoutDiagnostics(');
@@ -116,7 +117,7 @@ function renderer(product, setsCount = 2) {
   const functions = ['addRawWidget', 'addActionWidget', 'clearWidgets', 'scheduleRenderUI', 'cancelScheduledRender', 'renderUI', 'drawScreen'];
   functions.push('createSpecWidget');
   if (product === 'companion') functions.push('wrapNativeAction', 'completeCurrentSet', 'persistAndRender', 'handleStartWorkout', 'updateScreenDuringTap');
-  else functions.push('clearBrowseState');
+  else functions.push('clearBrowseState', 'cancelStepperSave', 'flushStepperSave', 'releaseHeldSteppers');
   vm.runInContext(functions.map(name => extract(source, name)).join('\n'), env);
   const active = extract(source, 'renderActiveSetScreen');
   const propsStart = active.indexOf("addLiveButton('actionButton', {") + "addLiveButton('actionButton', ".length;

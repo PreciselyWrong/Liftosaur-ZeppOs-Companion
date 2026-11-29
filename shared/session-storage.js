@@ -375,7 +375,15 @@ const rawSum = (raw) => checksum(typeof raw === 'string' ? raw : JSON.stringify(
  * null for a missing file, and throws or returns a non-string for one that exists but did not read.
  * `legacy`: `{read(), remove()}`, the LocalStorage value older builds wrote.
  */
-export function createSessionStore(files, { legacy = null, prefix = 'lifto-session', isMemoryLow = () => false } = {}) {
+export function createSessionStore(files, { legacy = null, prefix = 'lifto-session', isMemoryLow = () => false, onFail: reportFail = () => {} } = {}) {
+  // A broken reporter must neither turn a handled save failure into a throw nor be called twice for it.
+  const onFail = (kind) => {
+    try {
+      reportFail(kind);
+    } catch {
+      // The save already failed and is reported through its return value.
+    }
+  };
   const names = {
     state: [`${prefix}-a.dat`, `${prefix}-b.dat`],
     plan: [`${prefix}-plan-a.dat`, `${prefix}-plan-b.dat`],
@@ -737,6 +745,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
     try {
       if (!writable()) {
         memory = { plan, journal: journal.slice(), startedAt, sync: sync ? { ...sync } : defaultSync(plan) };
+        onFail('unreadable');
         return false;
       }
       // While an old value is still on the watch, or after a failed write, a whole state copy
@@ -801,6 +810,7 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       // appends or folds onto what actually landed without retaining a serialized copy.
       disk = null;
       memory = { plan, journal: journal.slice(), startedAt, sync: sync ? { ...sync } : defaultSync(plan) };
+      onFail('write');
       return false;
     }
   }

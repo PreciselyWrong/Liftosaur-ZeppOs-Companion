@@ -1,4 +1,5 @@
 import { createWorkoutDiagnostics, WORKOUT_DIAGNOSTIC_CODES } from '../shared/workout-diagnostics.js';
+import { readWatchOptions } from '../shared/watch-options.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -215,6 +216,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     normalizeWorkoutDisplaySettings,
     weightStepperDisplay,
     accountSettings: {},
+    watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     openNotes: () => {},
     openExerciseInfo: () => {},
     renderExerciseInfo: () => {},
@@ -640,7 +642,7 @@ for (const [name, source] of [['Companion', companionSource], ['Workout', extens
         recordingLabel: () => 'Synced', isTearingDown: false, hasBuilt: true,
         isPaused: false, isDispatchingClick: false, isNotesModalOpen: false,
         preparationImageUrl: null, WORKOUT_DIAGNOSTIC_CODES: {},
-        workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {},
+        workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {}, cancelStepperSave() {}, flushStepperSave() {},
         updateSyncWarning() {}, clearWidgets() {}, hideModalControls() {},
         renderDemoBadge() {}, redraw() {}, canOpenSyncDetails: () => false, canPlanScreen: () => false,
       });
@@ -702,7 +704,7 @@ for (const [name, source] of [['Companion', companionSource], ['Workout', extens
       recordingLabel: () => 'On watch', isTearingDown: false, hasBuilt: true,
       isPaused: false, isDispatchingClick: false, isNotesModalOpen: false,
       preparationImageUrl: null, WORKOUT_DIAGNOSTIC_CODES: {},
-      workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {},
+      workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {}, cancelStepperSave() {}, flushStepperSave() {},
       updateSyncWarning() {}, clearWidgets() {}, hideModalControls() {},
       renderDemoBadge() {}, redraw() {}, canOpenSyncDetails: () => true, canPlanScreen: () => false,
       openSyncDetailsModal: openDetails,

@@ -162,14 +162,39 @@ export function activeSetLayout(set) {
   };
 }
 
-export function extensionActiveSetLayout(set) {
+// A stepper the lifter hid still shows when its set needs the value typed in: the AMRAP reps, the
+// weight a set asks for, and the RPE a set logs.
+const REQUIRED_STEPPER = {
+  weight: (set) => Boolean(set?.askWeight),
+  reps: (set) => Boolean(set?.isAmrap),
+  rpe: (set) => Boolean(set?.logRpe),
+};
+
+// Rows left after hiding some steppers keep the geometry of the screen with that many rows, and a
+// single row takes the middle of the free area, so nothing leaves a gap or an untappable hole.
+const SINGLE_ROW_Y = 218;
+
+export function extensionActiveSetLayout(set, hidden = {}) {
   const layout = activeSetLayout(set);
+  const keys = layout.rows.map(({ key }) => key).filter((key) => !hidden[key] || REQUIRED_STEPPER[key](set));
+  let shown = layout;
+  if (keys.length !== layout.rows.length) {
+    const source = keys.length === 3 ? ACTIVE_SET_LAYOUT.withRpe : ACTIVE_SET_LAYOUT.withoutRpe;
+    const rowYs = keys.length === 1 ? [SINGLE_ROW_Y] : source.rowYs;
+    shown = {
+      ...layout,
+      rowHeight: source.rowHeight,
+      actionY: source.actionY,
+      actionHeight: source.actionHeight,
+      rows: keys.map((key, index) => ({ key, y: rowYs[index] })),
+    };
+  }
   const availableHeight =
-    EXTENSION_CLOCK_LAYOUT.y - EXTENSION_CLOCK_LAYOUT.minimumActionGap - layout.actionY;
+    EXTENSION_CLOCK_LAYOUT.y - EXTENSION_CLOCK_LAYOUT.minimumActionGap - shown.actionY;
 
   return {
-    ...layout,
-    actionHeight: Math.min(layout.actionHeight, availableHeight),
+    ...shown,
+    actionHeight: Math.min(shown.actionHeight, availableHeight),
   };
 }
 

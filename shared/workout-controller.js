@@ -265,7 +265,9 @@ export function createWorkoutController({
     return saved;
   }
 
-  function mutateSession(action) {
+  // `defer` leaves the write and the change callback to the caller (a stepper tap that repaints
+  // itself and saves once the tapping stops); the next persist() writes the whole session anyway.
+  function mutateSession(action, defer = false) {
     if (disposed) return;
     const writesBefore = deferredServerWorkout ? session.getWorkoutSetWritesCount() : 0;
     action();
@@ -273,6 +275,7 @@ export function createWorkoutController({
     if (deferredServerWorkout && session.getWorkoutSetWritesCount() !== writesBefore) {
       clearDeferredServerWorkout();
     }
+    if (defer) return;
     persist();
     notifyChange();
   }
@@ -1317,6 +1320,12 @@ export function createWorkoutController({
     return directDiscardPromise;
   }
 
+  // The session methods take the tap time (and `source`, for a pause) from the same options object.
+  const adjuster = (method, fallback) => (arg = fallback, options = {}) =>
+    mutateSession(() => session[method](arg, { timestamp: options.timestamp ?? now() }), options.defer);
+  const stamped = (method) => (options = {}) =>
+    mutateSession(() => session[method]({ timestamp: options.timestamp ?? now(), source: options.source }));
+
   return {
     configureTimedSets: (options = {}) => {
       if (disposed) return;
@@ -1382,18 +1391,10 @@ export function createWorkoutController({
         });
       }
     },
-    selectExercise: (index, options = {}) =>
-      mutateSession(() =>
-        session.selectExercise(index, { timestamp: options.timestamp ?? now() })
-      ),
-    adjustWeight: (steps = 1, options = {}) =>
-      mutateSession(() =>
-        session.adjustWeight(steps, { timestamp: options.timestamp ?? now() })
-      ),
-    adjustReps: (delta, options = {}) =>
-      mutateSession(() => session.adjustReps(delta, { timestamp: options.timestamp ?? now() })),
-    adjustRpe: (delta, options = {}) =>
-      mutateSession(() => session.adjustRpe(delta, { timestamp: options.timestamp ?? now() })),
+    selectExercise: adjuster('selectExercise'),
+    adjustWeight: adjuster('adjustWeight', 1),
+    adjustReps: adjuster('adjustReps'),
+    adjustRpe: adjuster('adjustRpe'),
     completeSet: (options = {}) => {
       mutateSession(() => session.completeSet({ timestamp: now(), ...options }));
       if (directSync.mode === 'DIRECT' && request) {
@@ -1419,30 +1420,13 @@ export function createWorkoutController({
       });
       return skipped;
     },
-    pauseRest: (options = {}) =>
-      mutateSession(() => session.pauseRest({ timestamp: options.timestamp ?? now() })),
-    resumeRest: (options = {}) =>
-      mutateSession(() => session.resumeRest({ timestamp: options.timestamp ?? now() })),
-    pauseWorkout: (options = {}) =>
-      mutateSession(() => session.pauseWorkout({
-        timestamp: options.timestamp ?? now(),
-        source: options.source,
-      })),
-    resumeWorkout: (options = {}) =>
-      mutateSession(() => session.resumeWorkout({
-        timestamp: options.timestamp ?? now(),
-        source: options.source,
-      })),
-    forceResumeWorkout: (options = {}) =>
-      mutateSession(() => session.forceResumeWorkout({ timestamp: options.timestamp ?? now() })),
-    toggleRestPause: (options = {}) =>
-      mutateSession(() =>
-        session.toggleRestPause({ timestamp: options.timestamp ?? now() })
-      ),
-    adjustRest: (deltaSeconds, options = {}) =>
-      mutateSession(() =>
-        session.adjustRest(deltaSeconds, { timestamp: options.timestamp ?? now() })
-      ),
+    pauseRest: stamped('pauseRest'),
+    resumeRest: stamped('resumeRest'),
+    pauseWorkout: stamped('pauseWorkout'),
+    resumeWorkout: stamped('resumeWorkout'),
+    forceResumeWorkout: stamped('forceResumeWorkout'),
+    toggleRestPause: stamped('toggleRestPause'),
+    adjustRest: adjuster('adjustRest'),
     nextSet: (options = {}) => {
       if (disposed) return;
       if (deferredServerWorkout) {
@@ -1457,10 +1441,8 @@ export function createWorkoutController({
         requestWorkoutRefresh();
       }
     },
-    finishWorkout: (options = {}) =>
-      mutateSession(() => session.finishWorkout({ timestamp: options.timestamp ?? now() })),
-    cancelWorkout: (options = {}) =>
-      mutateSession(() => session.cancelWorkout({ timestamp: options.timestamp ?? now() })),
+    finishWorkout: stamped('finishWorkout'),
+    cancelWorkout: stamped('cancelWorkout'),
 
     getPendingSetCount: () => {
       if (session.getWorkoutSetWritesCount() <= directSync.acknowledgedSetCount) return 0;

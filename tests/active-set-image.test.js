@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readWatchOptions } from '../shared/watch-options.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as watchLayout from '../shared/watch-layout.js';
@@ -69,7 +70,7 @@ function renderSetScreen(product, { resting, warmup, imageStatus }) {
       get: () => ({ status: imageStatus, src: imageStatus === 'ready' ? 'data://download/squat.png' : null }),
     },
     openNotes() {}, openTextModal() {}, checkRequiredPhoneInput: () => null, stopVibration() {},
-    restAlertTracker: { reset() {} }, restStatusColor: () => 7,
+    restAlertTracker: { reset() {} }, restStatusColor: () => 7, watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     workoutController: controller, session: controller,
     submitWorkout() {}, scheduleRenderUI() {}, renderUI() {}, persistAndRender: (fn) => fn(),
     controllerUiDirty: false, liveWidgets: {}, phoneRequiredReason: null, timedTargetAlerted: false,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readWatchOptions } from '../shared/watch-options.js';
 import fs from 'node:fs';
 import test from 'node:test';
 import { exerciseImagePreloadFor, PRELOAD_TAP_QUIET_MS } from '../shared/exercise-image-client.js';
@@ -45,13 +46,14 @@ function createClockHarness(initialState = 'ACTIVE_SET') {
     clearInterval(id) { timers.delete(id); }, clearTimeout() {},
     updateClock() {}, refreshSportMetrics() {}, retryPendingWrites() {}, updateTimedSetScreen() {},
     updateSyncWarning() {}, updatePreparedRestVisuals() {}, handlePollFailure() {},
-    clearWidgets() {}, addRawWidget() {}, renderClockTarget() {}, renderClock() {}, redraw() {},
+    clearWidgets() {}, addRawWidget() {}, renderClockTarget() {}, renderClock() {}, redraw() {}, cancelStepperSave() {}, flushStepperSave() {},
     renderActiveSetScreen() {}, renderHomeScreen() {}, applyDisplayHold() {},
     stopRestBezelAnimation() {}, resetConnectionRetry() {}, resetDisplayHold() {}, stopVibration() {},
     loadDisplaySettings: () => Promise.resolve(),
     holdExerciseImagesWhile: (_images, work) => work(), canPlanScreen: () => false, UI_WORK_QUIET_MS: 1000,
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
     restAlertTracker: { checkTick: () => ({ shouldAlert: false }), checkResume: () => ({ shouldAlert: false }) },
+    watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     memoryGovernor: {
       sample: () => 'GREEN',
       allowsImagePreload: () => true,
@@ -69,6 +71,7 @@ function createClockHarness(initialState = 'ACTIVE_SET') {
     ${constants}
     let clockTimer = null;
     let clockInterval = null;
+    let restEndTimer = null;
     ${functions}
     ${clockFunctions}
     return { ${lifecycle}, markControllerUiDirty, tick, renderUI };
