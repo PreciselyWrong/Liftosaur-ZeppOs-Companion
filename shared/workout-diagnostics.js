@@ -361,10 +361,54 @@ function replyKind(reply) {
   return keys.length === 1 && keys[0] === 'startTime' ? 'WORKOUT_REF' : 'WORKOUT';
 }
 
-function replyBytes(reply) {
+function estimateJsonBytes(value, seen, depth) {
+  if (value === null) return 4;
+  const type = typeof value;
+  if (type === 'string') return value.length + 2;
+  if (type === 'number') {
+    if (!Number.isFinite(value)) return 4;
+    if (value === 0) return 1;
+    const abs = Math.abs(value);
+    const sign = value < 0 ? 1 : 0;
+    return sign + (Number.isInteger(value) ? (abs < 10 ? 1 : Math.floor(Math.log10(abs)) + 1) : 8);
+  }
+  if (type === 'boolean') return value ? 4 : 5;
+  if (type !== 'object' || depth > 24) return undefined;
+  if (seen.has(value)) return undefined;
+  seen.add(value);
   try {
-    const text = JSON.stringify(reply);
-    return typeof text === 'string' ? text.length : undefined;
+    if (Array.isArray(value)) {
+      let total = 2;
+      for (let i = 0; i < value.length; i += 1) {
+        if (i > 0) total += 1;
+        const itemBytes = estimateJsonBytes(value[i], seen, depth + 1);
+        total += itemBytes === undefined ? 4 : itemBytes;
+      }
+      return total;
+    }
+    let total = 2;
+    let first = true;
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      const propBytes = estimateJsonBytes(value[key], seen, depth + 1);
+      if (propBytes === undefined) continue;
+      if (!first) total += 1;
+      first = false;
+      total += key.length + 3 + propBytes;
+    }
+    return total;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function replyBytes(reply) {
+  if (reply == null) return undefined;
+  if (Number.isFinite(reply.byteLength)) return reply.byteLength;
+  if (Number.isFinite(reply.bytes)) return reply.bytes;
+  try {
+    return estimateJsonBytes(reply, new Set(), 0);
   } catch {
     return undefined;
   }

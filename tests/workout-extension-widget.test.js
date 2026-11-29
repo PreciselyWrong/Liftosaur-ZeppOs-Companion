@@ -307,10 +307,11 @@ test('exercise Info stays available with missing details and explains the empty 
     let button;
     let opened;
     let openedTitle;
-    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages',
+    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages', 'workoutController', 'SESSION_STATES',
       `${extractFunction(source, 'renderExerciseInfo')}; return renderExerciseInfo;`)(
       (type, props) => { button = props; }, { BUTTON: 'button' }, x => x,
-      () => 20, {}, (title, content) => { opened = content; openedTitle = title; }, null);
+      () => 20, {}, (title, content) => { opened = content; openedTitle = title; }, null,
+      { view: () => ({ state: 'ACTIVE_SET', exerciseName: 'Bench Press', exerciseDetails: details }) }, { REST: 'REST' });
     render('Bench Press', details, 88, 36);
     assert.equal(button.text, 'Info');
     button.click_func();

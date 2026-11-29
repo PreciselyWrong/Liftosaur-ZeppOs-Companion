@@ -51,7 +51,7 @@ function widgetLaunch() {
     send(type) { sent.push(type); return (replies[type] = deferred()).promise; },
   };
   const load = compile(widgetSource,
-    ['startInitialNetworkLoad', 'loadOutline', 'beginRequest', 'failRequest', 'handleInitialLoadFailure'],
+    ['startInitialNetworkLoad', 'loadOutline', 'beginRequest', 'failRequest', 'handleInitialLoadFailure', 'clearBrowseState'],
     state, 'startInitialNetworkLoad');
   return { state, sent, replies, load };
 }

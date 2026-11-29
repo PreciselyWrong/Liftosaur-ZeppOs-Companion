@@ -311,6 +311,15 @@ let selectedWeek = null;
 let defaultWorkoutPlan = null;
 let defaultWorkoutFetchedAt = null;
 let dayPlan = null;
+
+function clearBrowseState() {
+  programs = [];
+  selectedProgram = null;
+  outline = null;
+  selectedWeek = null;
+  defaultWorkoutPlan = null;
+  defaultWorkoutFetchedAt = null;
+}
 let accountSettings = {};
 let displaySettingsLoad = null;
 
@@ -905,8 +914,18 @@ function renderExerciseInfo(exerciseName, details, y, height, imageUrl, prefetch
     text: 'Info',
     text_size: font('micro'),
     diagnosticAction: 'OPEN_INFO',
-    click_func: () => openNotes(exerciseName,
-      details || 'No exercise notes or description available.', imageUrl),
+    click_func: () => {
+      const currentView = workoutController?.view?.();
+      const target = currentView?.state === SESSION_STATES.REST && currentView.pending
+        ? currentView.pending
+        : currentView;
+      if (!target) return;
+      openNotes(
+        target.exerciseName,
+        target.exerciseDetails || 'No exercise notes or description available.',
+        target.exerciseImageUrl
+      );
+    },
   });
 }
 
@@ -1124,6 +1143,7 @@ function updatePreparedRestVisuals(view) {
     action.widget = addActionWidget(action.props);
     deleteWidget(previousWidget);
     activeWidgets = activeWidgets.filter(item => item !== previousWidget);
+    widgetSpecs.delete(previousWidget);
   }
   for (const field of ['exercise', 'weight', 'reps', 'rpe']) {
     const key = field === 'exercise' ? 'exerciseTitle' : `${field}-value`;
@@ -1825,9 +1845,10 @@ function renderReadyScreen(view) {
     diagnosticAction: 'START_WORKOUT',
     text_size: font('title'),
     click_func: () => {
-      if (view.totalExercises === 0) return;
+      if (workoutController.view().totalExercises === 0) return;
       nativePauseReconciler.reset();
       workoutController.startWorkout();
+      clearBrowseState();
       scheduleRenderUI();
     },
   });
@@ -2207,7 +2228,7 @@ function renderActiveSetScreen(view) {
       // The steppers change the set without a redraw: complete it with the values on screen now.
       const shown = workoutController.view();
       const set = (isResting && shown.pending ? shown.pending.set : null) || shown.currentSet;
-      if (!isResting && view.timedSet) {
+      if (!isResting && shown.timedSet) {
         const reason = checkRequiredPhoneInput(set);
         if (reason) { phoneRequiredReason = reason; controllerUiDirty = true; return; }
         timedTargetAlerted = false;
@@ -2216,11 +2237,11 @@ function renderActiveSetScreen(view) {
         return;
       }
       if (isResting) {
-        const reason = view.timedSet && checkRequiredPhoneInput(set);
+        const reason = shown.timedSet && checkRequiredPhoneInput(set);
         if (reason) { phoneRequiredReason = reason; controllerUiDirty = true; return; }
         restAlertTracker.reset();
         stopVibration();
-        if (view.timedSet) workoutController.startTimedSet();
+        if (shown.timedSet) workoutController.startTimedSet();
         else workoutController.nextSet();
         controllerUiDirty = true;
         return;
@@ -3442,6 +3463,7 @@ function startInitialNetworkLoad() {
           throw new Error('Workout has no unit specified');
         }
         dayPlan = plan;
+        clearBrowseState();
         workoutController.loadPlan(dayPlan, {
           sync: {
             mode: 'DIRECT',
@@ -3653,6 +3675,11 @@ function openDayPlan(plan) {
   isBusy = false;
   statusMessage = '';
   dayPlan = plan;
+  if (plan?.isCurrent) clearBrowseState();
+  else {
+    defaultWorkoutPlan = null;
+    defaultWorkoutFetchedAt = null;
+  }
   workoutController.loadPlan(dayPlan, {
     sync: defaultDirectSync('DIRECT'),
     clearStore: true,
@@ -3736,6 +3763,7 @@ function adoptCurrentWorkout() {
     .adoptCurrent({ preserveNavigation: false })
     .then(() => {
       dayPlan = workoutController.plan();
+      clearBrowseState();
       isBusy = false;
       statusMessage = '';
       renderUI();
