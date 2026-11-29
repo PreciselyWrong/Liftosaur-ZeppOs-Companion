@@ -52,6 +52,10 @@ const API_KEY_STEPS = [
 const REPORT_TAIL_LINES = 3;
 const BYTES_PER_KB = 1024;
 
+// Only the Workout app reads the watch options. This page is built as the Companion's; the Workout
+// generator switches this on in its copy.
+const SHOWS_WATCH_OPTIONS = false;
+
 // Options the watch app already reads. The rest are stored and sent to the watch but have no effect
 // there yet, so they stay hidden until the watch code reads them and their name is added here.
 const WIRED_OPTIONS = [
@@ -287,7 +291,7 @@ AppSettingsPage({
       const stored = normalizeWatchOptions(Object.fromEntries(WATCH_OPTIONS.map(({ key }) => [key, storage.getItem(key)])));
       const saveOption = (key) => (value) => save(key, key, normalizeWatchOptions({ [key]: value })[key]);
       return OPTION_GROUPS.flatMap(([title, group]) => {
-        const controls = Object.entries(group).filter(([key]) => WIRED_OPTIONS.includes(key)).flatMap(([key, { label, helper, options }]) => (options
+        const controls = Object.entries(group).filter(([key]) => SHOWS_WATCH_OPTIONS && WIRED_OPTIONS.includes(key)).flatMap(([key, { label, helper, options }]) => (options
           ? selectSetting({ label, key, options, normalize: (value) => normalizeWatchOptions({ [key]: value })[key], helper, current: stored[key] })
           : withHelper(Toggle({ label, value: stored[key] === 'true', onChange: saveOption(key) }), helper)));
         return controls.length ? [section(title, null, controls)] : [];

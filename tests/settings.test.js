@@ -33,7 +33,13 @@ async function loadPage(edit = (text) => text) {
   );
   return page;
 }
-const settingsPage = await loadPage();
+// The repository's page is the Companion's; the Workout generator switches its watch options on.
+const asWorkout = (text) => {
+  assert.ok(text.includes('const SHOWS_WATCH_OPTIONS = false;'));
+  return text.replace('const SHOWS_WATCH_OPTIONS = false;', 'const SHOWS_WATCH_OPTIONS = true;');
+};
+const settingsPage = await loadPage(asWorkout);
+const companionPage = await loadPage();
 // The base controls without the watch option sections, which have their own tests below.
 const basePage = await loadPage((text) => text.replace(/const WIRED_OPTIONS = \[[^\]]*\];/, 'const WIRED_OPTIONS = [];'));
 
@@ -532,7 +538,7 @@ test('an option the watch does not read yet is not rendered, a wired one is and 
   assert.equal(collect(unwired.tree, 'Select').some(({ props }) => props.label.startsWith('Memory mode')), false);
   assert.equal(collect(unwired.tree, 'Toggle').some(({ props }) => props.label === 'Rest halo'), false);
 
-  const page = await loadPage((text) => text.replace(/const WIRED_OPTIONS = \[[^\]]*\];/, "const WIRED_OPTIONS = ['memoryMode', 'restHalo'];"));
+  const page = await loadPage((text) => asWorkout(text).replace(/const WIRED_OPTIONS = \[[^\]]*\];/, "const WIRED_OPTIONS = ['memoryMode', 'restHalo'];"));
   const wired = renderSettings({ memoryMode: 'light' }, page);
   const mode = collect(wired.tree, 'Select').find(({ props }) => props.label.startsWith('Memory mode'));
   assert.equal(mode.props.label, 'Memory mode: Light always');
@@ -585,4 +591,9 @@ test('on the fully wired page every option control has exactly one helper below 
     });
   }
   assert.equal(controls, WATCH_OPTIONS.length, 'one control per option');
+});
+
+test('the Companion settings page shows no watch option, since only the Workout app reads them', () => {
+  const titles = sections(renderSettings({}, companionPage).tree).map(([title]) => title.children[0]);
+  assert.deepEqual(titles, ['Connection', 'Watch status', 'Sets and rest', 'Workout display', 'Diagnostics', 'About']);
 });
