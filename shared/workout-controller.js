@@ -114,9 +114,10 @@ export function createWorkoutController({
   mapWorkout = workoutToDayPlan,
   refreshPolicy = null,
   onStatus = null,
+  onViewBuild = null,
 } = {}) {
   let dayPlan = null;
-  let session = createWorkoutSession({ plan: null });
+  let session = createWorkoutSession({ plan: null, onViewBuild });
   let directSync = defaultDirectSync('LEGACY');
   let currentStatus = { code: SYNC_STATUS_CODES.IDLE, detail: null, error: null };
   const policy = refreshPolicy || createWorkoutRefreshPolicy({ now });
@@ -137,17 +138,20 @@ export function createWorkoutController({
   let savedToCloud = false;
   let getReadySeconds = 5;
 
+  function clearDeferredServerWorkout() {
+    deferredServerWorkout = null;
+    deferredServerSignature = null;
+  }
+
   function hasActiveTimer() {
-    const timer = session.view(now()).timedSet;
-    return Boolean(timer && timer.phase !== 'READY');
+    return session.hasActiveTimer();
   }
   // External replacement invalidates terminal writes; same-workout adoption does not.
   let workoutGeneration = 0;
 
   function dispose() {
     disposed = true;
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
   }
 
   function log(message, data = {}) {
@@ -209,7 +213,7 @@ export function createWorkoutController({
     const saved = store.save({
       plan: dayPlan,
       journal: session.getJournal(),
-      startedAt: session.view(now()).startedAt,
+      startedAt: session.getStartedAt(),
       sync: directSync,
     });
     saveFailing = saved !== true;
@@ -219,12 +223,11 @@ export function createWorkoutController({
 
   function mutateSession(action) {
     if (disposed) return;
-    const deferredWrites = deferredServerWorkout && JSON.stringify(session.getWorkoutSetWrites());
+    const writesBefore = deferredServerWorkout ? session.getWorkoutSetWritesCount() : 0;
     action();
     // A delayed snapshot cannot describe sets completed after it was received.
-    if (deferredServerWorkout && deferredWrites !== JSON.stringify(session.getWorkoutSetWrites())) {
-      deferredServerWorkout = null;
-      deferredServerSignature = null;
+    if (deferredServerWorkout && session.getWorkoutSetWritesCount() !== writesBefore) {
+      clearDeferredServerWorkout();
     }
     persist();
     notifyChange();
@@ -327,8 +330,7 @@ export function createWorkoutController({
   }
 
   function localCompletionJournal(newPlan) {
-    const view = session.view(now());
-    if (newPlan?.programId !== view.programId || newPlan?.startTime !== view.startedAt) return [];
+    if (newPlan?.programId !== session.getProgramId() || newPlan?.startTime !== session.getStartedAt()) return [];
     const knownIds = new Set(session.getWorkoutSetWrites().map((write) => write.setId));
     const incoming = (newPlan.exercises || []).flatMap((exercise) =>
       [...(exercise.warmupSets || []), ...(exercise.sets || [])].filter((set) => set.completed)
@@ -398,15 +400,15 @@ export function createWorkoutController({
       plan: dayPlan,
       resumeFromEntryId,
       initialJournal: [...(localState?.skippedWarmups || []), ...completionJournal],
+      onViewBuild,
     });
     sessionGeneration += 1;
     restoreAdoptionState(localState, { preserveNavigation });
     directSync = normalizeDirectSync({
       ...directSync,
-      acknowledgedSetCount: session.getWorkoutSetWrites().length,
+      acknowledgedSetCount: session.getWorkoutSetWritesCount(),
     });
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
     persist();
     notifyChange();
   }
@@ -499,7 +501,7 @@ export function createWorkoutController({
         return exercise.entryId === overrides.entryId && next?.setId === overrides.setId
           ? index : -1;
       }).filter((index) => index !== -1);
-      if (candidates.length === 1 && session.view(now()).currentExerciseIndex !== candidates[0]) {
+      if (candidates.length === 1 && session.getCurrentExerciseIndex() !== candidates[0]) {
         session.selectExercise(candidates[0], { timestamp: now() });
       }
     }
@@ -532,13 +534,12 @@ export function createWorkoutController({
   ) {
     if (disposed) return;
     dayPlan = plan;
-    session = createWorkoutSession({ plan: dayPlan, resumeFromEntryId });
+    session = createWorkoutSession({ plan: dayPlan, resumeFromEntryId, onViewBuild });
     sessionGeneration += 1;
     workoutGeneration += 1;
     const defaultMode = plan?.source === 'WORKOUT_API' ? 'DIRECT' : 'LEGACY';
     directSync = normalizeDirectSync(sync, defaultMode);
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
     lastServerWorkoutSignature = null;
     needsFullRefresh = false;
     savedToCloud = false;
@@ -577,14 +578,15 @@ export function createWorkoutController({
       restoredSession = createWorkoutSession({
         plan: snapshot.plan,
         initialJournal: snapshot.journal,
+        onViewBuild,
       });
     } catch (err) {
       logError('restore session failed', err);
       return { success: false, reason: 'INVALID_SNAPSHOT', error: err };
     }
 
-    const view = restoredSession.view(now());
-    if (view.state === SESSION_STATES.NO_PLAN) {
+    const restoredState = restoredSession.state();
+    if (restoredState === SESSION_STATES.NO_PLAN) {
       return { success: false, reason: 'NO_PLAN' };
     }
 
@@ -594,8 +596,7 @@ export function createWorkoutController({
     workoutGeneration += 1;
     const defaultMode = snapshot.plan?.source === 'WORKOUT_API' ? 'DIRECT' : 'LEGACY';
     directSync = normalizeDirectSync(snapshot.sync, defaultMode);
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
     lastServerWorkoutSignature = null;
     needsFullRefresh = false;
     savedToCloud = false;
@@ -616,7 +617,7 @@ export function createWorkoutController({
     notifyChange();
     return {
       success: true,
-      state: view.state,
+      state: restoredState,
       plan: dayPlan,
       sync: directSync,
     };
@@ -646,18 +647,21 @@ export function createWorkoutController({
     if (directSync.mode === 'DIRECT') {
       preserveIntervals(now());
     }
-    const viewNow = session.view(now());
     const resolvedResume = preserveNavigation
-      ? (resumeFromEntryId ?? (viewNow.pending?.set?.entryId || session.view(now()).entryId))
+      ? (resumeFromEntryId ?? (session.getPendingEntryId() || session.getCurrentEntryId()))
       : resumeFromEntryId;
 
     const completionJournal = localCompletionJournal(newPlan);
     dayPlan = newPlan;
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
     lastServerWorkoutSignature = null;
     needsFullRefresh = false;
-    session = createWorkoutSession({ plan: dayPlan, resumeFromEntryId: resolvedResume, initialJournal: completionJournal });
+    session = createWorkoutSession({
+      plan: dayPlan,
+      resumeFromEntryId: resolvedResume,
+      initialJournal: completionJournal,
+      onViewBuild,
+    });
     sessionGeneration += 1;
     workoutGeneration += 1;
     directSync = normalizeDirectSync({
@@ -665,7 +669,7 @@ export function createWorkoutController({
       acknowledgedSetCount:
         acknowledgedSetCount !== null && acknowledgedSetCount !== undefined
           ? acknowledgedSetCount
-          : session.getWorkoutSetWrites().length,
+          : session.getWorkoutSetWritesCount(),
     });
 
     persist();
@@ -679,13 +683,12 @@ export function createWorkoutController({
     }
     saveFailing = false;
     session.cancelWorkout({ timestamp: now() });
-    session = createWorkoutSession({ plan: null });
+    session = createWorkoutSession({ plan: null, onViewBuild });
     sessionGeneration += 1;
     workoutGeneration += 1;
     dayPlan = null;
     directSync = defaultDirectSync('LEGACY');
-    deferredServerWorkout = null;
-    deferredServerSignature = null;
+    clearDeferredServerWorkout();
     lastServerWorkoutSignature = null;
     needsFullRefresh = false;
     savedToCloud = false;
@@ -750,7 +753,7 @@ export function createWorkoutController({
     // Rebind only identity: replay against unchanged targets to preserve local edits,
     // navigation and absolute timers. The normal drain adopts targets after acknowledgement.
     const plan = { ...dayPlan, exercises };
-    const reboundSession = createWorkoutSession({ plan, initialJournal: journal });
+    const reboundSession = createWorkoutSession({ plan, initialJournal: journal, onViewBuild });
     dayPlan = plan;
     session = reboundSession;
     sessionGeneration += 1;
@@ -802,13 +805,13 @@ export function createWorkoutController({
       return Promise.resolve(false);
     }
 
-    const view = session.view(now());
+    const startedAt = session.getStartedAt();
     const startingSession = session;
     const payload = {
       ...(dayPlan?.programId ? { programId: dayPlan.programId } : {}),
       ...(dayPlan?.week !== null && dayPlan?.week !== undefined ? { week: dayPlan.week } : {}),
       ...(dayPlan?.dayInWeek !== null && dayPlan?.dayInWeek !== undefined ? { dayInWeek: dayPlan.dayInWeek } : {}),
-      startTime: view.startedAt,
+      startTime: startedAt,
     };
 
     directStartPromise = (async () => {
@@ -823,7 +826,7 @@ export function createWorkoutController({
         const payloadObj = res ? res.payload : null;
         const returnedWorkout = payloadObj ? payloadObj.workout : null;
         if (returnedWorkout) {
-          if (returnedWorkout.startTime && returnedWorkout.startTime !== view.startedAt) {
+          if (returnedWorkout.startTime && returnedWorkout.startTime !== startedAt) {
             directSync.conflict = true;
             persist();
             setStatus({ code: SYNC_STATUS_CODES.CONFLICT, detail: 'START_TIME_MISMATCH' });
@@ -840,7 +843,7 @@ export function createWorkoutController({
       } catch (err) {
         if (disposed || session !== startingSession) return false;
         if (err?.code === 'workout_already_active' || err?.code === 'workout_start_time_taken') {
-          const bound = await bindOwnRunningWorkout(view.startedAt, startingSession);
+          const bound = await bindOwnRunningWorkout(startedAt, startingSession);
           if (bound === 'BOUND') return true;
           if (disposed || session !== startingSession) return false;
           if (bound === 'UNREACHABLE') {
@@ -917,7 +920,7 @@ export function createWorkoutController({
           const acknowledged = expectReply(MESSAGE_TYPES.SYNC_WORKOUT_SETS, res).workout;
           policy.markAuthoritativeResponse();
           if (acknowledged) {
-            if (acknowledged.startTime !== session.view(now()).startedAt) {
+            if (acknowledged.startTime !== session.getStartedAt()) {
               directSync.conflict = true;
               persist();
               setStatus({ code: SYNC_STATUS_CODES.CONFLICT, detail: 'START_TIME_MISMATCH' });
@@ -960,21 +963,26 @@ export function createWorkoutController({
     if (hasActiveTimer()) return false;
     if (directSync.mode !== 'DIRECT' || directSync.conflict) return false;
     if (!request) return false;
-    const currentState = session.view(now()).state;
+    const currentState = session.state();
     if (currentState !== SESSION_STATES.ACTIVE_SET && currentState !== SESSION_STATES.REST) return false;
-    const pendingCount = session.getWorkoutSetWrites().length - directSync.acknowledgedSetCount;
+    const pendingCount = session.getWorkoutSetWritesCount() - directSync.acknowledgedSetCount;
     if (pendingCount > 0) return false;
     if (directSyncPromise || directStartPromise || isDirectWriteInFlight || isPollingCurrent) return false;
     if (!policy.beginPoll()) return false;
 
-    const writeCountAtPollStart = session.getWorkoutSetWrites().length;
+    const writeCountAtPollStart = session.getWorkoutSetWritesCount();
     const sessionAtPollStart = session;
-    const localStartTimeAtPollStart = session.view(now()).startedAt;
+    const localStartTimeAtPollStart = session.getStartedAt();
+    // Send the deferred signature when one is pending so unchanged polls during rest
+    // return { unchanged: true } while lastServerWorkoutSignature stays at the last applied one.
+    const pollSignature = needsFullRefresh
+      ? null
+      : (deferredServerSignature ?? lastServerWorkoutSignature);
     isPollingCurrent = true;
 
     try {
       const res = await request(MESSAGE_TYPES.GET_WORKOUT_CURRENT, {
-        signature: needsFullRefresh ? null : lastServerWorkoutSignature,
+        signature: pollSignature,
         ...(!needsFullRefresh && Number.isFinite(localStartTimeAtPollStart) ? { startTime: localStartTimeAtPollStart } : {}),
       });
       if (disposed) return false;
@@ -982,12 +990,12 @@ export function createWorkoutController({
       policy.markSuccess();
       if (replyPayload.unchanged === true) return false;
       const serverWorkout = replyPayload.workout;
-      const stateNow = session.view(now()).state;
+      const stateNow = session.state();
       if (
         session !== sessionAtPollStart ||
         (stateNow !== SESSION_STATES.ACTIVE_SET && stateNow !== SESSION_STATES.REST)
       ) return false;
-      const currentWriteCount = session.getWorkoutSetWrites().length;
+      const currentWriteCount = session.getWorkoutSetWritesCount();
       const currentPending = currentWriteCount - directSync.acknowledgedSetCount;
 
       if (currentWriteCount !== writeCountAtPollStart) return false;
@@ -1007,7 +1015,7 @@ export function createWorkoutController({
         return false;
       }
 
-      const localStartTime = session.view(now()).startedAt;
+      const localStartTime = session.getStartedAt();
       if (serverWorkout.startTime && serverWorkout.startTime !== localStartTime) {
         directSync.conflict = true;
         persist();
@@ -1017,14 +1025,17 @@ export function createWorkoutController({
       }
 
       if (currentPending === 0 && currentWriteCount === writeCountAtPollStart) {
-        const serverSignature = typeof replyPayload.signature === 'string'
-          ? replyPayload.signature
-          : workoutSignature(serverWorkout);
-        if (serverSignature === lastServerWorkoutSignature) return false;
+        const serverSignature =
+          typeof replyPayload.signature === 'string' && replyPayload.signature
+            ? replyPayload.signature
+            : workoutSignature(serverWorkout);
+        if (serverSignature === lastServerWorkoutSignature) {
+          clearDeferredServerWorkout();
+          return false;
+        }
         if (stateNow === SESSION_STATES.REST) {
           deferredServerWorkout = serverWorkout;
           deferredServerSignature = serverSignature;
-          lastServerWorkoutSignature = serverSignature;
         } else {
           applyAdoptedSnapshot(serverWorkout, { signature: serverSignature });
         }
@@ -1043,7 +1054,7 @@ export function createWorkoutController({
 
   function retryPendingWrites() {
     if (disposed) return Promise.resolve(false);
-    const pendingCount = session.getWorkoutSetWrites().length - directSync.acknowledgedSetCount;
+    const pendingCount = session.getWorkoutSetWritesCount() - directSync.acknowledgedSetCount;
     if (directSync.mode !== 'DIRECT' || pendingCount <= 0 || !request || directSync.conflict) {
       return Promise.resolve(false);
     }
@@ -1102,11 +1113,11 @@ export function createWorkoutController({
 
   function captureTerminalWorkout() {
     const generation = workoutGeneration;
-    const startTime = session.view(now()).startedAt;
+    const startTime = session.getStartedAt();
     const programId = dayPlan?.programId;
     // Internal snapshot adoption may replace the session object for this workout.
     return () => !disposed && workoutGeneration === generation
-      && session.view(now()).startedAt === startTime
+      && session.getStartedAt() === startTime
       && dayPlan?.programId === programId;
   }
 
@@ -1143,16 +1154,16 @@ export function createWorkoutController({
       if (!synchronized) throw new Error('Set sync is still pending');
       if (hasActiveTimer()) return { success: false, reason: 'TIMED_SET_ACTIVE' };
       const pendingSetCount =
-        session.getWorkoutSetWrites().length - directSync.acknowledgedSetCount;
+        session.getWorkoutSetWritesCount() - directSync.acknowledgedSetCount;
       if (pendingSetCount > 0) {
         throw new Error('Set sync is still pending');
       }
 
-      const view = session.view(now());
-      const endTime = view.endedAt || now();
+      const startedAt = session.getStartedAt();
+      const endTime = session.getEndedAt() || now();
       const intervals = getIntervals(endTime);
       const payload = {
-        startTime: view.startedAt,
+        startTime: startedAt,
         endTime,
       };
       if (intervals && intervals.length > 0) {
@@ -1195,9 +1206,9 @@ export function createWorkoutController({
       return { success: true };
     }
 
-    const view = session.view(now());
+    const startedAt = session.getStartedAt();
     const isCurrentWorkout = captureTerminalWorkout();
-    if (!Number.isFinite(view.startedAt)) {
+    if (!Number.isFinite(startedAt)) {
       clear();
       return { success: true };
     }
@@ -1215,7 +1226,7 @@ export function createWorkoutController({
 
     directDiscardPromise = (async () => {
       try {
-        await request(MESSAGE_TYPES.DISCARD_WORKOUT, { startTime: view.startedAt });
+        await request(MESSAGE_TYPES.DISCARD_WORKOUT, { startTime: startedAt });
         if (!isCurrentWorkout()) return { success: false, reason: 'SESSION_REPLACED' };
         clear();
         setStatus({ code: SYNC_STATUS_CODES.IDLE });
@@ -1246,9 +1257,9 @@ export function createWorkoutController({
     startTimedSet: (options = {}) => mutateSession(() =>
       session.startTimedSet({ getReadySeconds, timestamp: now(), ...options })),
     stopTimedSide: (options = {}) => {
-      const before = session.getWorkoutSetWrites().length;
+      const before = session.getWorkoutSetWritesCount();
       mutateSession(() => session.stopTimedSide({ getReadySeconds, timestamp: now(), ...options }));
-      if (session.getWorkoutSetWrites().length > before && directSync.mode === 'DIRECT' && request) {
+      if (session.getWorkoutSetWritesCount() > before && directSync.mode === 'DIRECT' && request) {
         synchronizeDirectSets().catch((err) => logError('background set sync failed', err));
       }
     },
@@ -1266,6 +1277,24 @@ export function createWorkoutController({
     loadPlan,
     restore,
     state: () => session.state(),
+    getStartedAt: () => session.getStartedAt(),
+    getEndedAt: () => session.getEndedAt(),
+    getProgramId: () => session.getProgramId(),
+    getCurrentExerciseIndex: () => session.getCurrentExerciseIndex(),
+    getTotalExercises: () => session.getTotalExercises(),
+    isWorkoutPaused: () => session.isWorkoutPaused(),
+    hasActiveTimer,
+    isTimedSet: () => session.isTimedSet(),
+    hasPendingSet: () => session.hasPendingSet(),
+    getElapsedSeconds: (nowTimestamp = now()) => session.getElapsedSeconds(nowTimestamp),
+    getRestRemaining: (nowTimestamp = now()) => session.getRestRemaining(nowTimestamp),
+    getRestTotal: () => session.getRestTotal(),
+    isRestPaused: () => session.isRestPaused(),
+    isRestOvertime: (nowTimestamp = now()) => session.isRestOvertime(nowTimestamp),
+    getRestTiming: (nowTimestamp = now()) => session.getRestTiming(nowTimestamp),
+    getJournalLength: () => session.getJournalLength(),
+    getCompletedSetCount: () => session.getCompletedSetCount(),
+    getWorkoutSetWritesCount: () => session.getWorkoutSetWritesCount(),
     view: (nowTimestamp = now()) => session.view(nowTimestamp),
     plan: () => dayPlan,
     sync: () => ({
@@ -1351,8 +1380,7 @@ export function createWorkoutController({
       if (deferredServerWorkout) {
         const sw = deferredServerWorkout;
         const sig = deferredServerSignature;
-        deferredServerWorkout = null;
-        deferredServerSignature = null;
+        clearDeferredServerWorkout();
         applyAdoptedSnapshot(sw, { signature: sig });
       } else {
         mutateSession(() => session.nextSet({ timestamp: options.timestamp ?? now() }));
@@ -1367,6 +1395,7 @@ export function createWorkoutController({
       mutateSession(() => session.cancelWorkout({ timestamp: options.timestamp ?? now() })),
 
     getPendingSetCount: () => {
+      if (session.getWorkoutSetWritesCount() <= directSync.acknowledgedSetCount) return 0;
       const allWrites = session.getWorkoutSetWrites();
       const pendingWrites = allWrites.slice(directSync.acknowledgedSetCount);
       return new Set(pendingWrites.map((w) => w.setId)).size;
@@ -1381,8 +1410,8 @@ export function createWorkoutController({
       return {
         success: true,
         draft: {
-          workoutStartedAt: session.view(now()).startedAt,
-          programId: session.view(now()).programId,
+          workoutStartedAt: session.getStartedAt(),
+          programId: session.getProgramId(),
           originalCompletion: completionFingerprint(set),
           setId: set.setId,
           entryId: set.entryId,
@@ -1402,8 +1431,7 @@ export function createWorkoutController({
       const check = canCorrectLastSet();
       if (!check.allowed) return { success: false, reason: check.reason };
       if (!draft?.setId) return { success: false, reason: 'Missing draft' };
-      const view = session.view(now());
-      if (draft.workoutStartedAt !== view.startedAt || draft.programId !== view.programId) {
+      if (draft.workoutStartedAt !== session.getStartedAt() || draft.programId !== session.getProgramId()) {
         return { success: false, reason: 'Workout changed. Reopen the editor.' };
       }
       if (check.set.setId !== draft.setId) {
@@ -1438,8 +1466,7 @@ export function createWorkoutController({
         logError('set correction persistence failed', error);
         return { success: false, reason: 'Could not save on watch. Try again.' };
       }
-      deferredServerWorkout = null;
-      deferredServerSignature = null;
+      clearDeferredServerWorkout();
       notifyChange();
       if (request) synchronizeDirectSets().catch((error) => logError('set correction sync failed', error));
       return { success: true };
@@ -1475,8 +1502,7 @@ export function createWorkoutController({
       if (deferredServerWorkout) {
         const sw = deferredServerWorkout;
         const sig = deferredServerSignature;
-        deferredServerWorkout = null;
-        deferredServerSignature = null;
+        clearDeferredServerWorkout();
         applyAdoptedSnapshot(sw, { signature: sig });
       }
     },

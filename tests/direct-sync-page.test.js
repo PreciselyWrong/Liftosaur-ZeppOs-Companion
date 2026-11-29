@@ -106,7 +106,7 @@ test('the controller persists local actions before their network calls', () => {
 test('direct finish sends exact timestamps and non-empty intervals', () => {
   const source = readWorkoutController();
   const finish = source.slice(source.indexOf('async function finishWorkoutRemote()'), source.indexOf('async function discardWorkoutRemote()'));
-  assert.match(finish, /startTime:\s*view\.startedAt/);
+  assert.match(finish, /startTime:\s*startedAt/);
   assert.match(finish, /endTime/);
   assert.match(finish, /getIntervals\(endTime\)/);
   assert.match(finish, /intervals\.length > 0/);
@@ -236,7 +236,7 @@ test('server adoption preserves the watch navigation anchor unless explicitly di
   const source = readWorkoutController();
   const apply = source.slice(source.indexOf('function applyAdoptedSnapshot('), source.indexOf('async function adoptCurrentWorkout('));
   assert.match(apply, /resumeFromEntryId/);
-  assert.match(apply, /session\.view\(now\(\)\)\.entryId/);
+  assert.match(apply, /session\.getCurrentEntryId\(\)/);
   const adopt = source.slice(source.indexOf('async function adoptCurrentWorkout('), source.indexOf('async function finishWorkoutRemote()'));
   assert.match(adopt, /preserveNavigation/);
 });
