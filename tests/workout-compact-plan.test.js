@@ -6,6 +6,7 @@ import { createWorkoutService } from '../app-side/workout-service.js';
 import { createWorkoutController, defaultDirectSync, SYNC_STATUS_CODES } from '../shared/workout-controller.js';
 import { createSessionStore, createMemoryStorageAdapter } from '../shared/session-storage.js';
 import { workoutToDayPlan } from '../shared/workout-api-plan.js';
+import { formatLoadoutLabel } from '../shared/weight-rounding.js';
 import * as compactPlan from '../shared/compact-plan.js';
 import { createFakeCloud } from './helpers/phone-harness.js';
 import { EXTENSION_CLOCK_LAYOUT } from '../shared/watch-layout.js';
@@ -566,4 +567,53 @@ test('Workout widget VM shows update warning on raw reply while keeping running 
   );
   watch.page.onPause();
   watch.page.onDestroy();
+});
+
+// The widget reads the phone's plate label grid off the plan the controller holds, so a path that
+// rebuilt or stored the plan without it would silently fall back to the solver.
+test('plate grids stay on the plan through launch, a phone update, a rest deferral and a restore', async () => {
+  const { plateLabelFromGrid } = await import('../shared/plate-grid.js');
+  const startTime = 1_700_000_000_000;
+  const h = makeHarness({ template: makeTemplate(startTime), startRunning: true, now: () => startTime });
+  const storage = createMemoryStorageAdapter();
+  const store = createSessionStore(storage);
+  const adapter = compactPlan.createCompactPlanAdapter({ getUnits: () => 'kg' });
+  const hasGrid = (planned, label) => {
+    const bench = planned.exercises[0];
+    assert.ok(Array.isArray(planned.plateGrids) && Array.isArray(planned.plateLabels), `${label}: plan grids`);
+    assert.ok(Array.isArray(bench.plateGrids), `${label}: exercise grid refs`);
+    const edited = plateLabelFromGrid(planned, bench, 85, 'kg');
+    assert.equal(typeof edited, 'string', `${label}: an edited 85 kg is on the grid`);
+    assert.equal(edited, formatLoadoutLabel(85, bench.loadingEquipment, 'kg', null, 80), `${label}: and equals the solver`);
+  };
+
+  const currentRes = await h.request(MESSAGE_TYPES.GET_WORKOUT_CURRENT, { accept: 1 });
+  const controller = createWorkoutController({
+    store, request: compactTransport(h.request), now: h.now, planAdapter: adapter, refreshPolicy: alwaysDuePolicy,
+  });
+  controller.loadPlan(adapter.dayPlan(currentRes.payload.plan, { isCurrent: true }), {
+    sync: { ...defaultDirectSync('DIRECT'), startConfirmed: true }, persist: true, serverSignature: currentRes.payload.plan.rev,
+  });
+  hasGrid(controller.plan(), 'launch');
+
+  h.cloud.current().entries[0].warmupSets[0].completed = { reps: 8, weight: '40kg' };
+  h.advance(30_000);
+  assert.equal(await controller.pollCurrent(), true);
+  hasGrid(controller.plan(), 'phone update without details');
+
+  controller.completeSet();
+  await controller.syncSets();
+  assert.equal(controller.state(), 'REST');
+  h.cloud.current().entries[0].sets[1].weight = '85kg';
+  h.advance(30_000);
+  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+  h.setOffline(true);
+  controller.nextSet();
+  assert.equal(controller.hasDeferredServerWorkout(), false);
+  hasGrid(controller.plan(), 'deferred change applied at rest end');
+
+  const restored = createWorkoutController({ store, now: h.now, planAdapter: adapter });
+  assert.equal(restored.restore().success, true);
+  hasGrid(restored.plan(), 'restored session');
 });

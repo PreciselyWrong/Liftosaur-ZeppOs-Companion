@@ -16,6 +16,8 @@ import {
   extensionActiveSetLayout,
   activeSetHeaderLayout,
   stepperRowLayout,
+  fitStepperValueSize,
+  SET_CORRECTION_LAYOUT,
   shouldShowRpe,
   LIST_PAGE_SIZE,
   OVERVIEW_PAGE_SIZE,
@@ -115,6 +117,23 @@ test('stepper value line-box provides breathing room without label overlap acros
     assert.ok(layout.valueHeight >= scaledFont, 'Scaled value line-box must fit scaled font');
     assert.ok(layout.labelOffsetY >= layout.valueHeight, 'Scaled label must not overlap value box');
   }
+});
+
+test('stepper value box lies strictly between its buttons for every row height, centered', () => {
+  for (const rowHeight of [ACTIVE_SET_LAYOUT.withRpe.rowHeight, ACTIVE_SET_LAYOUT.withoutRpe.rowHeight, SET_CORRECTION_LAYOUT.rowHeight]) {
+    const row = stepperRowLayout(rowHeight);
+    assert.ok(row.valueX >= row.minusX + rowHeight + 4, `row ${rowHeight}: clear of the minus button`);
+    assert.ok(row.valueX + row.valueWidth <= row.plusX - 4, `row ${rowHeight}: clear of the plus button`);
+    assert.equal(row.valueX + row.valueWidth / 2, 240, 'centered');
+  }
+});
+
+test('stepper value size keeps the normal size and shrinks a long text to its box', () => {
+  assert.equal(fitStepperValueSize('60 KG', 180), TYPOGRAPHY.value);
+  const size = fitStepperValueSize('1002.5 KG', 180);
+  assert.ok(size < TYPOGRAPHY.value && size >= TYPOGRAPHY.micro);
+  assert.ok('1002.5 KG'.length * 0.6 * size <= 180);
+  assert.equal(fitStepperValueSize('x'.repeat(40), 180), TYPOGRAPHY.micro, 'never below the floor');
 });
 
 test('active set action button fits within circular screen chord and keeps clock gap', () => {
@@ -465,7 +484,8 @@ test('the optional progress bar fits inside the round Active 2 top chord', () =>
 });
 
 test('an unlabeled weight row gives its full height to the value and unit', () => {
-  assert.deepEqual(stepperRowLayout(72, false), {
+  const row = stepperRowLayout(72, false);
+  assert.deepEqual({ valueHeight: row.valueHeight, labelHeight: row.labelHeight, labelOffsetY: row.labelOffsetY }, {
     valueHeight: 72, labelHeight: 0, labelOffsetY: 72,
   });
 });

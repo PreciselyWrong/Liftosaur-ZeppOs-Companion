@@ -84,7 +84,7 @@ for (const product of ['page', 'data-widget']) {
       px: (val) => val,
       font: () => 20,
       formatMarqueeText: (txt) => txt,
-      stepperRowLayout: () => ({ valueHeight: 40, labelHeight: 20 }),
+      stepperRowLayout: () => ({ valueHeight: 40, labelHeight: 20 }), fitStepperValueSize: () => 20,
       recordingDetails, PHONE_UPDATE_REQUIRED_CODE: 'PHONE_UPDATE_REQUIRED', PHONE_UPDATE_REQUIRED_MESSAGE: 'Update Lifto on phone',
       addWidget: (type, props) => {
         const item = { type, props };

@@ -1,3 +1,4 @@
+import { extensionActiveSetLayout, stepperRowLayout, fitStepperValueSize } from '../shared/watch-layout.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -241,7 +242,7 @@ const sliceFunction = (name) => {
 function refreshHarness({ showPlateBreakdown }) {
   const set = { weight: 60, targetWeight: 60, reps: 5, rpe: 8, isAmrap: false, logRpe: false, setId: 's1', workSetIndex: 1, plates: null };
   const view = { state: 'ACTIVE_SET', rest: null, pending: null, currentSet: set, loadingEquipment: { bar: 20 }, unit: 'kg', currentExerciseIndex: 0 };
-  const calls = { labels: 0, props: 0 };
+  const calls = { labels: 0, grid: 0, props: 0 };
   const props = {
     'weight-value': { text: '60', color: 1 }, 'weight-label': { text: 'x' }, 'reps-value': { text: '5', color: 1 },
     'rpe-value': { text: '8', color: 1 }, exerciseTitle: { color: 1 },
@@ -252,8 +253,10 @@ function refreshHarness({ showPlateBreakdown }) {
     accountSettings: { showPlateBreakdown },
     normalizeWorkoutDisplaySettings, weightStepperDisplay, formatEditableSetValue,
     formatLoadoutLabel: () => { calls.labels += 1; return '1x20 KG'; },
+    plateLabelFromGrid: () => { calls.grid += 1; return undefined; },
     consumeControllerUiChange() {}, isPurpleRestRing: () => false, THEME: { textPrimary: 1, primaryLight: 2 },
-    dayPlan: null, controllerUiDirty: false,
+    dayPlan: null, controllerUiDirty: false, px: (value) => value, hiddenSteppers: {},
+    extensionActiveSetLayout, stepperRowLayout, fitStepperValueSize,
     liveWidgets: Object.fromEntries(Object.entries(props).map(([key, value]) => [key, { props: value }])),
     updateLiveWidget(key, changes) {
       for (const [name, value] of Object.entries(changes)) {
@@ -286,7 +289,7 @@ test('ten weight taps compute one label per displayed weight, none when the brea
   assert.equal(on.props['weight-value'].text, '85');
   const off = refreshHarness({ showPlateBreakdown: false });
   for (let i = 1; i <= 10; i++) { off.set.weight = 60 + i * 2.5; off.refresh(); }
-  assert.equal(off.calls.labels, 0, 'no label work with Plate breakdown off');
+  assert.equal(off.calls.labels + off.calls.grid, 0, 'no label work, grid lookup included, with Plate breakdown off');
 });
 
 test('a weight that did not change costs no label computation', () => {

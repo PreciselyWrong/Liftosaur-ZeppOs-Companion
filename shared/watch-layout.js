@@ -24,14 +24,34 @@ export const ACTIVE_SET_ACTION_LAYOUT = Object.freeze({
   width: 312,
 });
 
+// The minus button starts at x 74 and the plus button ends at x 406; the value and label box takes
+// what is left between them, a gap clear of both, so a wide value can never paint over a button.
+const STEPPER_MINUS_X = 74;
+const STEPPER_PLUS_RIGHT = 406;
+const STEPPER_VALUE_GAP = 6;
+
 export function stepperRowLayout(rowHeight, hasLabel = true) {
   const labelHeight = hasLabel ? TYPOGRAPHY.micro + 2 : 0;
   const valueHeight = rowHeight - labelHeight;
+  const valueX = STEPPER_MINUS_X + rowHeight + STEPPER_VALUE_GAP;
+  const plusX = STEPPER_PLUS_RIGHT - rowHeight;
   return {
     valueHeight,
     labelHeight,
     labelOffsetY: valueHeight,
+    minusX: STEPPER_MINUS_X,
+    plusX,
+    valueX,
+    valueWidth: plusX - STEPPER_VALUE_GAP - valueX,
   };
+}
+
+// Digits and capitals of the watch font average about 0.6 em, so a text wider than its box is
+// shrunk in proportion instead of running under a button.
+export function fitStepperValueSize(text, width, size = TYPOGRAPHY.value, minimum = TYPOGRAPHY.micro) {
+  const needed = String(text).length * 0.6 * size;
+  if (needed <= width) return size;
+  return Math.max(minimum, Math.floor(size * width / needed));
 }
 export const TIMED_SET_LAYOUT = Object.freeze({
   centerX: 240, centerY: 232, radius: 76, horizontalRadius: 84, dotSize: 12, segments: 12,

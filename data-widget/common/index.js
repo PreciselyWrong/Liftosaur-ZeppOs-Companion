@@ -1,7 +1,7 @@
 import { recordingLabel, recordingDetails } from '../../shared/recording-status.js';
 import { syncConflictMessage } from '../../shared/sync-conflict-text.js';
 import { timedSetPresentation, timedSetIdentity } from '../../shared/timed-set-ui.js';
-import { ACTIVE_SET_ACTION_LAYOUT, ACTIVE_SET_IMAGE_TILE, activeSetHeaderLayout, PREPARED_TOP_BAR_LAYOUT, WORKOUT_PROGRESS_LAYOUT, TIMED_SET_LAYOUT, WORKOUT_TIMER_MODAL_LAYOUT, SET_CORRECTION_LAYOUT, stepperRowLayout } from '../../shared/watch-layout.js';
+import { ACTIVE_SET_ACTION_LAYOUT, ACTIVE_SET_IMAGE_TILE, activeSetHeaderLayout, PREPARED_TOP_BAR_LAYOUT, WORKOUT_PROGRESS_LAYOUT, TIMED_SET_LAYOUT, WORKOUT_TIMER_MODAL_LAYOUT, SET_CORRECTION_LAYOUT, stepperRowLayout, fitStepperValueSize } from '../../shared/watch-layout.js';
 import { normalizeGetReadySeconds } from '../../shared/timed-settings.js';
 import { exerciseInfoPages } from '../../shared/exercise-info-pages.js';
 import { INFO_NAV, INFO_TEXT_LAYOUT, WORKOUT_INFO_PANEL } from '../../shared/exercise-info-layout.js';
@@ -58,6 +58,7 @@ import {
   PHONE_UPDATE_REQUIRED_MESSAGE,
 } from '../../shared/compact-plan.js';
 import { formatLoadoutLabel } from '../../shared/weight-rounding.js';
+import { plateLabelFromGrid } from '../../shared/plate-grid.js';
 import {
   PHONE_CONNECTING_MESSAGE,
   PHONE_CONNECTION_TITLE,
@@ -2132,9 +2133,10 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   const row = stepperRowLayout(height, Boolean(label));
   const valueHeight = px(row.valueHeight);
   const labelHeight = px(row.labelHeight);
+  const valueSize = px(fitStepperValueSize(value, row.valueWidth));
 
   addWidget(widget.BUTTON, {
-    x: px(74),
+    x: px(row.minusX),
     y,
     w: buttonSize,
     h: buttonSize,
@@ -2148,12 +2150,12 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   addLiveLabel(`${key}-value`, {
-    x: px(142),
+    x: px(row.valueX),
     y,
-    w: px(196),
+    w: px(row.valueWidth),
     h: valueHeight,
     color: valueColor,
-    text_size: font('value'),
+    text_size: valueSize,
     align_h: align.CENTER_H,
     align_v: align.CENTER_V,
     text_style: text_style.NONE,
@@ -2161,9 +2163,9 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   if (label) addLiveLabel(`${key}-label`, {
-    x: px(142),
+    x: px(row.valueX),
     y: y + valueHeight,
-    w: px(196),
+    w: px(row.valueWidth),
     h: labelHeight,
     color: THEME.textSecondary,
     text_size: font('micro'),
@@ -2174,7 +2176,7 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   addWidget(widget.BUTTON, {
-    x: px(406) - buttonSize,
+    x: px(row.plusX),
     y,
     w: buttonSize,
     h: buttonSize,
@@ -2190,13 +2192,13 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
 
 function plateLabelForSet(view, set, loadingEquipment, isResting) {
   if (!set) return null;
+  const plan = workoutController?.plan?.() || dayPlan;
+  const exerciseIndex = isResting && view.pending ? view.pending.exerciseIndex : view.currentExerciseIndex;
+  const ex = plan?.exercises?.[exerciseIndex];
   const isUnedited = (set.weight === null && set.targetWeight === null)
     || (Number.isFinite(set.weight) && Number.isFinite(set.targetWeight)
       && Math.abs(set.weight - set.targetWeight) <= 1e-9);
   if (isUnedited) {
-    const plan = workoutController?.plan?.() || dayPlan;
-    const exerciseIndex = isResting && view.pending ? view.pending.exerciseIndex : view.currentExerciseIndex;
-    const ex = plan?.exercises?.[exerciseIndex];
     const list = ex ? (set.isWarmup ? ex.warmupSets : ex.sets) : null;
     if (Array.isArray(list)) {
       let planSet = set.setId != null ? list.find((s) => s && s.setId === set.setId) : null;
@@ -2208,7 +2210,17 @@ function plateLabelForSet(view, set, loadingEquipment, isResting) {
       if (planSet && planSet.plateLabel != null) return planSet.plateLabel;
     }
   }
-  return formatLoadoutLabel(set.weight, loadingEquipment, view.unit, set.plates, set.targetWeight);
+  const unit = set.unit || view.unit;
+  // The phone's grid holds the label of every weight the stepper reaches near the prescription, as the
+  // solver answers it for an edited weight. Direct plates only count for an unedited weight.
+  const edited = Number.isFinite(set.weight) && Number.isFinite(set.targetWeight)
+    && Math.abs(set.weight - set.targetWeight) > 1e-9;
+  if (!Array.isArray(set.plates) || edited) {
+    const gridLabel = plateLabelFromGrid(plan, ex, set.weight, unit);
+    if (gridLabel !== undefined) return gridLabel;
+  }
+  // Off the grid, or a plan stored before grids existed: the solver keeps the breakdown.
+  return formatLoadoutLabel(set.weight, loadingEquipment, unit, set.plates, set.targetWeight);
 }
 
 function refreshActiveSetControls() {
@@ -2222,6 +2234,7 @@ function refreshActiveSetControls() {
   const weightDisplay = weightStepperDisplay(set.weight, view.unit, null, display.showPlateBreakdown);
   // The plate label follows the weight alone: a reps or RPE tap, or a hidden breakdown, skips its work.
   const shownWeight = liveWidgets['weight-value'];
+  const weightValueSize = px(fitStepperValueSize(weightDisplay.value, stepperRowLayout(extensionActiveSetLayout(set, hiddenSteppers).rowHeight).valueWidth));
   const showsLabel = display.showPlateBreakdown && shownWeight && shownWeight.props.text !== weightDisplay.value;
 
   consumeControllerUiChange();
@@ -2232,6 +2245,7 @@ function refreshActiveSetControls() {
     }),
     updateLiveWidget('weight-value', {
       text: weightDisplay.value,
+      text_size: weightValueSize,
       color: hasPurpleBezel && pending?.changes.weight ? THEME.primaryLight : THEME.textPrimary,
     }),
     ...(showsLabel ? [updateLiveWidget('weight-label', {
