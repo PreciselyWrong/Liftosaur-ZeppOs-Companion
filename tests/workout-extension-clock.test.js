@@ -52,6 +52,14 @@ function createClockHarness(initialState = 'ACTIVE_SET') {
     holdExerciseImagesWhile: (_images, work) => work(), canPlanScreen: () => false, UI_WORK_QUIET_MS: 1000,
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
     restAlertTracker: { checkTick: () => ({ shouldAlert: false }), checkResume: () => ({ shouldAlert: false }) },
+    memoryGovernor: {
+      sample: () => 'GREEN',
+      allowsImagePreload: () => true,
+      allowsPolling: () => true,
+      showsLowMemoryChip: () => false,
+    },
+    lastClockCheckSec: null,
+    lastPollTickAt: 0,
   };
   const constants = source.match(/const TICK_FAST_MS = \d+;\s*const TICK_SLOW_MS = \d+;/)[0];
   const functions = ['markControllerUiDirty', 'cancelScheduledRender', 'consumeControllerUiChange', 'renderUI', 'drawScreen', 'renderScreen', 'tick'].map(extractFunction).join('\n');

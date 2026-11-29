@@ -139,6 +139,7 @@ test('Workout Home preloads the images of the next workout it offers', () => {
     screen: 'HOME', isBusy: false, EXTENSION_SCREENS,
     defaultWorkoutPlan: { exercises: [{ imageUrl: 'https://example.com/a.png' }, { imageUrl: null }, { imageUrl: 'https://example.com/b.jpeg' }] },
     exerciseImages: { preload: (urls) => preloads.push(urls) },
+    memoryGovernor: { allowsImagePreload: () => true },
     renderHomeScreen: () => 'home', renderLoadingScreen: () => 'loading',
   };
   const renderScreen = compile(widgetSource, ['renderScreen'], state, 'renderScreen');

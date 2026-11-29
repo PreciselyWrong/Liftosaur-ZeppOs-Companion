@@ -104,6 +104,7 @@ function renderer(product, setsCount = 2) {
     submitWorkout() { finishRequests++; calls.push('finish'); },
     ensureDirectWorkoutStarted: () => new Promise(() => {}),
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
+    memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
   };
   vm.createContext(env);

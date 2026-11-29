@@ -66,16 +66,17 @@ export function darkenColor(color, factor) {
  * Creates concentric raw geometry for 5 halo stroke rect layers, bounded to ~12 design px
  * inward depth proportional to screen width. Preserves round and fitted rectangular shapes.
  */
-export function createRestHaloLayers({ width, height, isFitted }) {
+export function createRestHaloLayers({ width, height, isFitted, includeHalos = true }) {
   const depth = Math.max(6, Math.round(width * (REST_HALO_CONFIG.BASE_DEPTH_DESIGN_PX / REST_HALO_CONFIG.DESIGN_SCREEN_WIDTH)));
   const outerRadius = isFitted ? Math.round(width * 0.12) : Math.round(width / 2);
   const outerLineWidth = Math.max(4, Math.round(width * 0.014));
   const innerLineWidth = Math.max(2, Math.round(width * 0.006));
-  const count = REST_HALO_CONFIG.LAYER_COUNT;
+  const totalLayers = REST_HALO_CONFIG.LAYER_COUNT;
+  const count = includeHalos ? totalLayers : 1;
 
   const layers = [];
   for (let i = 0; i < count; i++) {
-    const inset = Math.round(2 + (i * (depth / (count - 1))));
+    const inset = Math.round(2 + (i * (depth / (totalLayers - 1))));
     const w = width - 2 * inset;
     const h = height - 2 * inset;
     const radius = isFitted

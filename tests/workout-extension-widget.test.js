@@ -630,6 +630,12 @@ test('tick updates prepared Start set action in place across zero, overtime, and
     syncWarning: null,
     liveWidgets,
     lastRenderedSecond: null,
+    lastClockCheckSec: null,
+    lastPollTickAt: 0,
+    memoryGovernor: {
+      sample: () => 'GREEN',
+      allowsPolling: () => true,
+    },
     updateLiveWidget: (key, props) => {
       if (liveWidgets[key]) {
         Object.assign(liveWidgets[key].props, props);

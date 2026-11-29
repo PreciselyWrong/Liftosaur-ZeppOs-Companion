@@ -3,7 +3,7 @@ import TransferFile from '@zos/ble/TransferFile';
 import { createExerciseImageClient } from './exercise-image-client.js';
 import { hasImageMemoryHeadroom } from './exercise-images.js';
 
-export function createWatchExerciseImages({ request, onChange, storage = null, maxCachedImages = 4, readMemory = () => null }) {
+export function createWatchExerciseImages({ request, onChange, storage = null, maxCachedImages = 4, readMemory = () => null, governor = null }) {
   let nativeInbox = null;
   try {
     const TransferClass = typeof TransferFile === 'function'
@@ -33,12 +33,13 @@ export function createWatchExerciseImages({ request, onChange, storage = null, m
     storage,
     maxCachedImages,
     hasMemoryHeadroom: (stage) => {
-      const memory = readMemory();
+      if (governor) governor.sample({ force: true });
+      const memory = governor ? governor.lastMemory() : readMemory();
       const free = memory && Number.isFinite(memory.systemTotal) && Number.isFinite(memory.systemUsed)
         ? memory.systemTotal - memory.systemUsed : 'unknown';
       console.log('[lifto] exercise image memory ' + stage + ' free=' + free
         + ' used=' + (memory ? memory.systemUsed : 'unknown') + ' app=' + (memory ? memory.appUsed : 'unknown'));
-      return hasImageMemoryHeadroom(memory);
+      return governor ? governor.allowsImageRequests() : hasImageMemoryHeadroom(memory);
     },
     onChange: (...change) => {
       console.log('[lifto] exercise image state ' + change[1] + (change[3]?.preload ? ' preload' : ''));
