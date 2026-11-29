@@ -46,6 +46,7 @@ function widgetLaunch() {
     renderUI() {}, resetConnectionRetry() {}, logRecoverableError() {}, scheduleConnectionRetry() {},
     isTemporaryPhoneError: () => false,
     workoutController: { markAuthoritativeResponse() {} },
+    memoryProbe: { probe() {} },
     workoutToDayPlan: (workout) => ({ ...workout, unit: 'kg' }),
     loadDisplaySettings() { sent.push('GET_SETTINGS'); return (replies.GET_SETTINGS = deferred()).promise; },
     send(type) { sent.push(type); return (replies[type] = deferred()).promise; },
@@ -162,6 +163,7 @@ function widgetDayPick({ fetchedAt }) {
     defaultDirectSync: (mode) => ({ mode }),
     workoutToDayPlan: (workout) => ({ ...workout, unit: 'kg' }),
     workoutController: { loadPlan: (value) => loaded.push(value) },
+    memoryProbe: { probe() {} },
     send(type, payload) {
       sent.push({ type, payload });
       return Promise.resolve({ payload: { workout: { ...plan, dayInWeek: payload.dayInWeek } } });
@@ -210,6 +212,7 @@ function companionLaunch() {
     renderUI() {}, resetConnectionRetry() {}, scheduleConnectionRetry() {}, isTemporaryPhoneError: () => false,
     adoptAccountSettings(value) { state.accountSettings = value || {}; },
     workoutController: { markAuthoritativeResponse() {} },
+    memoryProbe: { probe() {} },
     workoutToDayPlan: (workout) => ({ ...workout, unit: 'kg' }),
     send(type) { sent.push(type); return (replies[type] = deferred()).promise; },
   };
@@ -252,6 +255,7 @@ test('Companion opens the day its launch already fetched without asking the phon
     overviewPage: 0, readyPage: 0, screen: 'DAYS', isTearingDown: false, console: { log() {} }, Date,
     SCREEN, MESSAGE_TYPES, renderUI() {},
     workoutController: { loadPlan: (value) => loaded.push(value) },
+    memoryProbe: { probe() {} },
     send(type) { sent.push(type); return new Promise(() => {}); },
   };
   const names = ['loadDayPlan', 'beginRequest', 'failRequest'];

@@ -194,7 +194,7 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
         const start = sizes.has(name) ? sizes.get(name) : (sizeOf(name) ?? 0);
         sizes.delete(name);
         const fd = fs.openSync({ path: name, flag: fs.O_WRONLY | fs.O_CREAT | fs.O_APPEND });
-        if (!Number.isInteger(fd) || fd < 0) throw new Error(`open ${name} failed`);
+        if (!Number.isInteger(fd) || fd < 0) throw new Error(`open ${name} failed (fd=${String(fd)})`);
         try {
           // The position lands the line at the end even where O_APPEND is not honoured.
           fs.writeSync({ fd, buffer: asciiBuffer(data), options: { position: start } });
@@ -211,6 +211,13 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
       fs.rmSync({ path: name });
       if (fs.statSync({ path: name })) throw new Error(`remove ${name} failed`);
       sizes.set(name, 0);
+    },
+    stat(name) {
+      try {
+        return sizeOf(name);
+      } catch {
+        return '?';
+      }
     },
   };
 }
@@ -594,7 +601,12 @@ export function createSessionStore(files, { legacy = null, prefix = 'lifto-sessi
       memory = null;
       return true;
     } catch (err) {
-      note('write failed:', message(err));
+      const fileSizes = typeof files.stat === 'function'
+        ? [names.state[0], names.state[1], names.plan[0], names.plan[1], names.log]
+            .map((name) => `${name}=${files.stat(name) ?? '-'}`)
+            .join(' ')
+        : '';
+      note('write failed:', fileSizes ? `${message(err)} ${fileSizes}` : message(err));
       // A write may have landed partly or not at all: the next save reads the files again and
       // appends or folds onto what actually landed without retaining a serialized copy.
       disk = null;

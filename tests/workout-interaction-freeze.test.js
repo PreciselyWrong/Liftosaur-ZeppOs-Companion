@@ -95,6 +95,7 @@ function renderer(product, setsCount = 2) {
       });
     },
     workoutController: controller, session: controller, directSync: { mode: 'LEGACY' },
+    memoryProbe: { probe() {} },
     checkRequiredPhoneInput: () => null, phoneRequiredReason: null, syncWarning: null,
     restAlertTracker: { reset() {} }, nativePauseReconciler: { reset() {} },
     stopVibration() {},

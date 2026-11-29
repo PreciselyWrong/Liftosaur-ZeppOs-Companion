@@ -49,6 +49,7 @@ import { SESSION_STATES } from '../../shared/workout-session.js';
 import { createWorkoutController, defaultDirectSync } from '../../shared/workout-controller.js';
 import { createSessionStore, createWatchFileAdapter } from '../../shared/session-storage.js';
 import { createFileDiagnosticsStorage, createWorkoutDiagnostics, readWorkoutMemory, readWorkoutRuntimeInfo, normalizeWorkoutDiagnosticsEnabled, phoneFailureReason, WORKOUT_DIAGNOSTIC_CODES, WORKOUT_DIAGNOSTICS_KEY } from '../../shared/workout-diagnostics.js';
+import { createMemoryProbe } from '../../shared/memory-probe.js';
 import * as watchFiles from '@zos/fs';
 import { workoutToDayPlan } from '../../shared/workout-api-plan.js';
 import { formatLoadoutLabel } from '../../shared/weight-rounding.js';
@@ -185,6 +186,17 @@ const workoutDiagnostics = createWorkoutDiagnostics(diagnosticsStorage, undefine
     };
   },
 });
+const memoryProbe = createMemoryProbe({
+  getPackageInfo: appApi.getPackageInfo,
+  getPerformance: appApi.getPerformance,
+  isEnabled: () => workoutDiagnostics.isEnabled(),
+});
+const originalSessionSave = sessionStore.save;
+sessionStore.save = (snapshot) => {
+  const ok = originalSessionSave(snapshot);
+  if (!ok) memoryProbe.probe('save-failed');
+  return ok;
+};
 
 let timeSensor = null;
 try {
@@ -1848,6 +1860,7 @@ function renderReadyScreen(view) {
       if (workoutController.view().totalExercises === 0) return;
       nativePauseReconciler.reset();
       workoutController.startWorkout();
+      memoryProbe.probe('start');
       clearBrowseState();
       scheduleRenderUI();
     },
@@ -2019,6 +2032,7 @@ function renderTimedSetScreen(view) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_TAP);
       workoutController.stopTimedSide();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_SAVED);
+      if (workoutDiagnostics.isEnabled()) memoryProbe.probe(`set${workoutController.getWorkoutSetWrites().length}`);
       syncCompletedSets();
       if (workoutController.view().state === SESSION_STATES.FINISHED) submitWorkout();
     }
@@ -2243,6 +2257,7 @@ function renderActiveSetScreen(view) {
         stopVibration();
         if (shown.timedSet) workoutController.startTimedSet();
         else workoutController.nextSet();
+        memoryProbe.probe('rest-end');
         controllerUiDirty = true;
         return;
       }
@@ -2260,6 +2275,7 @@ function renderActiveSetScreen(view) {
         repsLeft: set?.isUnilateral ? set.reps : null,
       });
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_SAVED);
+      if (workoutDiagnostics.isEnabled()) memoryProbe.probe(`set${workoutController.getWorkoutSetWrites().length}`);
       syncCompletedSets();
       if (workoutController.view().state === SESSION_STATES.FINISHED) {
         submitWorkout();
@@ -3478,6 +3494,7 @@ function startInitialNetworkLoad() {
           },
           persist: true,
         });
+        memoryProbe.probe('plan');
         isBusy = false;
         statusMessage = '';
         screen = EXTENSION_SCREENS.SESSION;
@@ -3684,6 +3701,7 @@ function openDayPlan(plan) {
     sync: defaultDirectSync('DIRECT'),
     clearStore: true,
   });
+  memoryProbe.probe('plan');
   finishState = null;
   isOverviewOpen = false;
   overviewPage = 0;
@@ -3810,6 +3828,7 @@ function tick() {
         triggerLightVibration();
       } else {
         triggerRestVibration();
+        memoryProbe.probe('rest-end');
       }
     }
   }
@@ -3895,6 +3914,7 @@ DataWidget(
       const restored = workoutController.restore();
       if (restored.success) {
         workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.RESTORED);
+        memoryProbe.probe('plan');
         restoredDisplaySettingsPending = true;
         dayPlan = workoutController.plan();
         const sync = workoutController.sync();
@@ -3914,6 +3934,7 @@ DataWidget(
     },
 
     build() {
+      const firstBuild = !hasBuilt;
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.BUILD);
       console.log('[lifto-ext] data-widget build');
       hasBuilt = true;
@@ -3938,6 +3959,7 @@ DataWidget(
         initialLoadPending = false;
         startInitialNetworkLoad();
       }
+      if (firstBuild) memoryProbe.probe('build');
     },
 
     onResume() {
@@ -3963,6 +3985,7 @@ DataWidget(
               triggerLightVibration();
             } else {
               triggerRestVibration();
+              memoryProbe.probe('rest-end');
             }
           }
         }
@@ -3985,6 +4008,7 @@ DataWidget(
       resetConnectionRetry();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PAUSE);
       console.log('[lifto-ext] data-widget onPause');
+      memoryProbe.probe('pause');
       nativePauseReconciler.loseFocus({ timestamp: Date.now() });
       resetDisplayHold();
       stopClock();

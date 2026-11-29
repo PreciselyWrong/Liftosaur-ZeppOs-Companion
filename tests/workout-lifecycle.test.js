@@ -51,6 +51,7 @@ function fixture() {
     connectionRetryTimer: null, connectionRetryAttempt: 0,
     clockTimer: null, vibrationTimer: null, vibrator: null,
     isDispatchingClick: false, workoutDiagnostics: diagnostics, WORKOUT_DIAGNOSTIC_CODES,
+    memoryProbe: { probe() {} },
     workoutController: controller, accountSettings: null, isNotesModalOpen: false,
     exerciseImages: null, widgetInstance: {}, nativePauseReconciler: { loseFocus() {} },
     screen: EXTENSION_SCREENS.SESSION, EXTENSION_SCREENS, SESSION_STATES, MESSAGE_TYPES,

@@ -271,3 +271,21 @@ test('a whole copy is never written twice under one sequence number', (t) => {
   assert.ok(written.length > 1, `${written.length} copies`);
   assert.equal(new Set(written).size, written.length, `sequence numbers ${written.join(',')}`);
 });
+
+test('write failure note logs raw openSync result and session file sizes', (t) => {
+  const logs = [];
+  t.mock.method(console, 'log', (...args) => logs.push(args.join(' ')));
+  const fs = createFakeZosFs();
+  const store = createSessionStore(createWatchFileAdapter(fs));
+  const p = plan(1);
+  store.save({ plan: p, journal: sets(1) });
+  fs.openSync = () => -12;
+  const saved = store.save({ plan: p, journal: sets(2) });
+  assert.equal(saved, false);
+  const failureLog = logs.find((line) => line.includes('[session-store] write failed:'));
+  assert.ok(failureLog, `expected write failed log, got: ${logs.join(' | ')}`);
+  assert.match(failureLog, /fd=-12/);
+  assert.match(failureLog, /lifto-session-[ab]\.dat=(?:-|\d+)/);
+  assert.match(failureLog, /lifto-session-plan-[ab]\.dat=\d+/);
+  assert.match(failureLog, /lifto-session-log\.dat=(?:-|\d+)/);
+});
