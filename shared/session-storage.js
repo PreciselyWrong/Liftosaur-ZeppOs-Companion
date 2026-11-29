@@ -260,7 +260,9 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
     const fd = fs.openSync({ path: name, flag });
     // An Active 2 hands back a descriptor that prints as a number without being one: judging it
     // by its type refused every open and left the file open, one more descriptor per save.
-    if (fd == null || !(Number(fd) >= 0)) {
+    // An empty string, a boolean or an array would count as zero: none of them is a descriptor.
+    const usable = fd != null && fd !== '' && typeof fd !== 'boolean' && !Array.isArray(fd) && Number(fd) >= 0;
+    if (!usable) {
       const err = new Error(`open ${name} failed (fd=${String(fd)} ${typeof fd})`);
       // No descriptor means nothing was written, which lets the caller write another way at once.
       err.openFailed = true;
@@ -275,7 +277,8 @@ export function createWatchFileAdapter(fs, { onWrite = null } = {}) {
       try {
         fs.closeSync({ fd });
       } catch (closeErr) {
-        if (!writeErr) throw closeErr;
+        // The caller's size check says whether the bytes landed; a failed close alone proves nothing.
+        note('close failed:', message(closeErr));
       }
     }
     if (writeErr) throw writeErr;

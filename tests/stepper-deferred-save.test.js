@@ -256,7 +256,7 @@ function refreshHarness({ showPlateBreakdown }) {
     plateLabelFromGrid: () => { calls.grid += 1; return undefined; },
     consumeControllerUiChange() {}, isPurpleRestRing: () => false, THEME: { textPrimary: 1, primaryLight: 2 },
     dayPlan: null, controllerUiDirty: false, px: (value) => value, hiddenSteppers: {},
-    extensionActiveSetLayout, stepperRowLayout, fitStepperValueSize,
+    extensionActiveSetLayout, stepperRowLayout, fitStepperValueSize, LAYOUT: { fit: (props) => props },
     liveWidgets: Object.fromEntries(Object.entries(props).map(([key, value]) => [key, { props: value }])),
     updateLiveWidget(key, changes) {
       for (const [name, value] of Object.entries(changes)) {

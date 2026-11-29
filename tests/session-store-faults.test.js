@@ -470,3 +470,34 @@ test('a refused open closes whatever the firmware handed back', (t) => {
   assert.equal(store.save({ plan: p, journal: sets(2) }), true);
   assert.deepEqual(closed, [], 'a negative descriptor is not a handle');
 });
+
+test('a value that cannot be a descriptor is refused at open, so the save falls back at once', (t) => {
+  quiet(t);
+  for (const bogus of ['', false, true, []]) {
+    const fs = createFakeZosFs();
+    const store = createSessionStore(createWatchFileAdapter(fs));
+    const p = plan(1);
+    assert.equal(store.save({ plan: p, journal: sets(1) }), true);
+    fs.openSync = () => bogus;
+    const results = [];
+    for (let i = 2; i <= 5; i++) results.push(store.save({ plan: p, journal: sets(i) }));
+    assert.deepEqual(results, [true, true, true, true], JSON.stringify(bogus));
+    assert.deepEqual(createSessionStore(createWatchFileAdapter(createFakeZosFs())).load(), null);
+    assert.equal(createSessionStore(createWatchFileAdapter(fs)).load().journal.length, 5, JSON.stringify(bogus));
+  }
+});
+
+test('a close that throws after the line landed does not fail the save', (t) => {
+  quiet(t);
+  const fs = createFakeZosFs();
+  const store = createSessionStore(createWatchFileAdapter(fs));
+  const p = plan(1);
+  assert.equal(store.save({ plan: p, journal: sets(1) }), true);
+  const close = fs.closeSync;
+  fs.closeSync = (option) => { close(option); throw new Error('EIO on close'); };
+  const results = [];
+  for (let i = 2; i <= 5; i++) results.push(store.save({ plan: p, journal: sets(i) }));
+  assert.deepEqual(results, [true, true, true, true]);
+  fs.closeSync = close;
+  assert.equal(createSessionStore(createWatchFileAdapter(fs)).load().journal.length, 5);
+});

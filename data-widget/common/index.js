@@ -2234,7 +2234,10 @@ function refreshActiveSetControls() {
   const weightDisplay = weightStepperDisplay(set.weight, view.unit, null, display.showPlateBreakdown);
   // The plate label follows the weight alone: a reps or RPE tap, or a hidden breakdown, skips its work.
   const shownWeight = liveWidgets['weight-value'];
-  const weightValueSize = px(fitStepperValueSize(weightDisplay.value, stepperRowLayout(extensionActiveSetLayout(set, hiddenSteppers).rowHeight).valueWidth));
+  // Fitted like a full redraw, or the size would jump on the first tap on a square screen.
+  const weightValueSize = LAYOUT.fit({
+    text_size: px(fitStepperValueSize(weightDisplay.value, stepperRowLayout(extensionActiveSetLayout(set, hiddenSteppers).rowHeight).valueWidth)),
+  }).text_size;
   const showsLabel = display.showPlateBreakdown && shownWeight && shownWeight.props.text !== weightDisplay.value;
 
   consumeControllerUiChange();

@@ -176,7 +176,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     THEME,
     W: 480,
     H: 480,
-    LAYOUT: { isFitted: false },
+    LAYOUT: { isFitted: false, fit: (props) => props },
     px: (v) => v,
     font: (role) => watchLayout.TYPOGRAPHY[role] || 20,
     formatSeconds: (sec) => {
