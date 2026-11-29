@@ -82,98 +82,71 @@ function combineExerciseDetails(exercise) {
   return formatExerciseDetails(exercise);
 }
 
+function setIsWarmup(exercise, setIdx) {
+  return setIdx < exercise.warmupSetsCount;
+}
+
+function setServerIndex(set) {
+  return set.serverIndex !== undefined ? set.serverIndex : (set.index !== undefined ? set.index : null);
+}
+
+function setWorkSetIndex(exercise, setIdx, set) {
+  if (setIdx < exercise.warmupSetsCount) return null;
+  if (set.isAppended) return set.workSetIndex;
+  return set.index ?? (setIdx - exercise.warmupSetsCount + 1);
+}
+
+function setTargetRpe(set) {
+  return set?.targetRpe ?? set?.rpe ?? null;
+}
+
+function setRestSeconds(set) {
+  if (!set) return null;
+  return Number.isFinite(set.restSeconds) ? set.restSeconds : (Number.isFinite(set.timer) ? set.timer : null);
+}
+
 export function createWorkoutSession({
   plan = null,
   initialJournal = [],
   resumeFromEntryId = null,
+  onViewBuild = null,
 } = {}) {
   const unit = plan?.unit || 'kg';
   const step = weightStepFor(unit);
+  const planProgramId = plan?.programId ?? null;
+  const planProgramName = plan?.programName ?? null;
+  const planDayName = plan?.dayName ?? null;
+  const planWeek = plan?.week ?? null;
+  const planDayInWeek = plan?.dayInWeek ?? null;
+  const planProgramVersion = plan?.programVersion ?? null;
+  const planIsCurrent = Boolean(plan?.isCurrent);
+  const planStartTime = plan?.startTime;
 
+  // Read-only overlay over plan exercises and sets: never clone every set object.
   const exercises = (plan?.exercises || []).map((exercise, index) => {
     const warmups = exercise.warmupSets || [];
     const workSets = exercise.sets || [];
-    const sets = [];
-
-    warmups.forEach((w, wIdx) => {
-      sets.push({
-        index: sets.length + 1,
-        setId: w.setId ?? null,
-        serverIndex: w.serverIndex !== undefined ? w.serverIndex : (w.index !== undefined ? w.index : null),
-        isWarmup: true,
-        warmupIndex: wIdx + 1,
-        totalWarmups: warmups.length,
-        workSetIndex: null,
-        totalWorkSets: workSets.length,
-        targetReps: w.targetReps ?? null,
-        targetRepsMax: w.targetRepsMax ?? null,
-        targetWeight: w.targetWeight ?? null,
-        targetWeightPercent: w.targetWeightPercent ?? null,
-        originalWeight: w.originalWeight ?? null,
-        plates: w.plates ?? null,
-        targetRpe: w.targetRpe ?? w.rpe ?? null,
-        rpe: w.rpe ?? w.targetRpe ?? null,
-        logRpe: Boolean(w.logRpe),
-        askWeight: Boolean(w.askWeight),
-        isUnilateral: Boolean(w.isUnilateral),
-        restSeconds: Number.isFinite(w.restSeconds) ? w.restSeconds : (Number.isFinite(w.timer) ? w.timer : null),
-        setTimer: w.setTimer ?? null,
-        completed: w.completed ?? null,
-        isAmrap: Boolean(w.isAmrap),
-        unit: w.unit || unit,
-      });
-    });
-
-    workSets.forEach((s, sIdx) => {
-      sets.push({
-        index: sets.length + 1,
-        setId: s.setId ?? null,
-        serverIndex: s.serverIndex !== undefined ? s.serverIndex : (s.index !== undefined ? s.index : null),
-        isWarmup: false,
-        warmupIndex: null,
-        totalWarmups: warmups.length,
-        workSetIndex: s.index ?? sIdx + 1,
-        totalWorkSets: workSets.length,
-        targetReps: s.targetReps ?? null,
-        targetRepsMax: s.targetRepsMax ?? null,
-        targetWeight: s.targetWeight ?? null,
-        targetWeightPercent: null,
-        originalWeight: s.originalWeight ?? null,
-        plates: s.plates ?? null,
-        targetRpe: s.targetRpe ?? s.rpe ?? null,
-        rpe: s.rpe ?? s.targetRpe ?? null,
-        logRpe: Boolean(s.logRpe),
-        askWeight: Boolean(s.askWeight),
-        isUnilateral: Boolean(s.isUnilateral),
-        restSeconds: Number.isFinite(s.restSeconds) ? s.restSeconds : (Number.isFinite(s.timer) ? s.timer : null),
-        setTimer: s.setTimer ?? null,
-        completed: s.completed ?? null,
-        isAmrap: Boolean(s.isAmrap),
-        unit: s.unit || unit,
-      });
-    });
-
     return {
+      raw: exercise,
       index: exercise.index ?? index + 1,
       id: exercise.id || exercise.entryId || `ex-${index + 1}`,
       entryId: exercise.entryId ?? (exercise.id && !exercise.id.startsWith('ex-') ? exercise.id : null),
       exerciseId: exercise.exerciseId ?? null,
       name: exercise.name || `Exercise ${index + 1}`,
-      equipment: exercise.equipment || null,
-      loadingEquipment: exercise.loadingEquipment || null,
       supersetGroup: exercise.supersetGroup || exercise.supersetTag || null,
-      notes: exercise.notes || null,
-      exerciseNotes: exercise.exerciseNotes || null,
-      historyNotes: exercise.historyNotes || null,
-      description: exercise.description || null,
-      imageUrl: exercise.imageUrl ?? null,
-      hasUpdateScript: Boolean(exercise.hasUpdateScript),
-      promptedVars: exercise.promptedVars ?? null,
       warmupSetsCount: warmups.length,
       workSetsCount: workSets.length,
-      sets,
+      sets: [...warmups, ...workSets],
     };
   });
+  const exerciseDetailsCache = new Array(exercises.length);
+
+  function getExerciseDetails(exerciseIdx) {
+    if (exerciseDetailsCache[exerciseIdx] === undefined) {
+      exerciseDetailsCache[exerciseIdx] = combineExerciseDetails(exercises[exerciseIdx]?.raw);
+    }
+    return exerciseDetailsCache[exerciseIdx];
+  }
 
   let state = exercises.length === 0 ? SESSION_STATES.NO_PLAN : SESSION_STATES.READY;
   let currentExerciseIndex = 0;
@@ -202,32 +175,49 @@ export function createWorkoutSession({
     currentSetIndex: 0,
     currentWeight: initialWeightFor(exercise.sets[0]),
     currentReps: exercise.sets[0]?.targetReps ?? null,
-    currentRpe: exercise.sets[0]?.targetRpe ?? null,
+    currentRpe: setTargetRpe(exercise.sets[0]),
     completedSets: [],
   }));
 
-  if (plan?.isCurrent && exercises.length > 0) {
+  if (planIsCurrent && exercises.length > 0) {
     let completionOrder = 0;
     for (let exerciseIdx = 0; exerciseIdx < exercises.length; exerciseIdx++) {
       const exercise = exercises[exerciseIdx];
       const prog = progress[exerciseIdx];
       // A skipped warmup stays open on the server while later sets complete; it would end the
       // completed prefix below and drop every set logged after it.
-      const lastCompleted = exercise.sets.map((set) => Boolean(set.completed)).lastIndexOf(true);
-      if (exercise.sets.slice(0, lastCompleted).some((set) => set.isWarmup && !set.completed)) {
-        exercise.sets = exercise.sets.filter((set, index) => !set.isWarmup || set.completed || index > lastCompleted);
-        exercise.warmupSetsCount = exercise.sets.filter((set) => set.isWarmup).length;
-        let warmupIndex = 0;
-        exercise.sets.forEach((set, index) => {
-          set.index = index + 1;
-          set.totalWarmups = exercise.warmupSetsCount;
-          if (set.isWarmup) set.warmupIndex = ++warmupIndex;
-        });
+      let lastCompleted = -1;
+      for (let i = exercise.sets.length - 1; i >= 0; i--) {
+        if (exercise.sets[i].completed) {
+          lastCompleted = i;
+          break;
+        }
+      }
+      if (lastCompleted > 0) {
+        let hasSkippedWarmup = false;
+        const limit = Math.min(lastCompleted, exercise.warmupSetsCount);
+        for (let i = 0; i < limit; i++) {
+          if (!exercise.sets[i].completed) {
+            hasSkippedWarmup = true;
+            break;
+          }
+        }
+        if (hasSkippedWarmup) {
+          let keptWarmups = 0;
+          exercise.sets = exercise.sets.filter((set, index) => {
+            const isWarmup = index < exercise.warmupSetsCount;
+            const keep = !isWarmup || Boolean(set.completed) || index > lastCompleted;
+            if (keep && isWarmup) keptWarmups += 1;
+            return keep;
+          });
+          exercise.warmupSetsCount = keptWarmups;
+        }
       }
       for (let setIdx = 0; setIdx < exercise.sets.length; setIdx++) {
         const target = exercise.sets[setIdx];
         if (!target.completed) break;
         const completed = target.completed;
+        const isWarmup = setIsWarmup(exercise, setIdx);
         const importedRecord = {
           exerciseIndex: exercise.index,
           exerciseArrayIndex: exerciseIdx,
@@ -236,9 +226,9 @@ export function createWorkoutSession({
           exerciseId: exercise.exerciseId ?? null,
           setId: target.setId ?? null,
           setIndex: setIdx + 1,
-          isWarmup: Boolean(target.isWarmup),
-          workSetIndex: target.workSetIndex ?? null,
-          warmupIndex: target.warmupIndex ?? null,
+          isWarmup,
+          workSetIndex: setWorkSetIndex(exercise, setIdx, target),
+          warmupIndex: isWarmup ? setIdx + 1 : null,
           weight: completed.weight ?? null,
           reps: completed.reps ?? null,
           rpe: completed.rpe ?? null,
@@ -260,12 +250,12 @@ export function createWorkoutSession({
       if (nextSetIdx < exercise.sets.length) {
         const next = exercise.sets[nextSetIdx];
         prog.currentWeight = initialWeightFor(next);
-        prog.currentReps = next.targetReps;
-        prog.currentRpe = next.targetRpe;
+        prog.currentReps = next.targetReps ?? null;
+        prog.currentRpe = setTargetRpe(next);
       }
     }
 
-    workoutStartTime = Number.isFinite(plan.startTime) ? plan.startTime : null;
+    workoutStartTime = Number.isFinite(planStartTime) ? planStartTime : null;
     intervalStart = workoutStartTime;
     const anchorIndex = resumeFromEntryId === null
       ? -1
@@ -349,8 +339,8 @@ export function createWorkoutSession({
     prog.currentSetIndex = setIdx;
     if (target) {
       prog.currentWeight = initialWeightFor(target);
-      prog.currentReps = target.targetReps;
-      prog.currentRpe = target.targetRpe;
+      prog.currentReps = target.targetReps ?? null;
+      prog.currentRpe = setTargetRpe(target);
     }
   }
 
@@ -532,6 +522,7 @@ export function createWorkoutSession({
         const userVars = payload?.userVars !== undefined ? payload.userVars : null;
         const setUnit = payload?.unit || target?.unit || unit;
 
+        const isWarmup = setIsWarmup(exercise, setIndex);
         const completedRecord = {
           exerciseIndex: exercise.index,
           exerciseArrayIndex: currentExerciseIndex,
@@ -540,9 +531,9 @@ export function createWorkoutSession({
           exerciseId: exercise.exerciseId ?? null,
           setId,
           setIndex: setIndex + 1,
-          isWarmup: Boolean(target?.isWarmup),
-          workSetIndex: target?.workSetIndex ?? null,
-          warmupIndex: target?.warmupIndex ?? null,
+          isWarmup,
+          workSetIndex: setWorkSetIndex(exercise, setIndex, target),
+          warmupIndex: isWarmup ? setIndex + 1 : null,
           weight: completedWeight,
           reps: completedReps,
           rpe: completedRpe,
@@ -570,7 +561,7 @@ export function createWorkoutSession({
           break;
         }
 
-        const restDuration = target?.restSeconds ?? null;
+        const restDuration = setRestSeconds(target);
         if (restDuration && restDuration > 0) {
           state = SESSION_STATES.REST;
           // The upcoming set's targets are loaded now rather than when rest
@@ -612,7 +603,7 @@ export function createWorkoutSession({
           ? exercise.sets.findIndex((set) => set.setId === payload.setId)
           : payload.setIndex - 1;
         const target = exercise.sets[setIndex];
-        if (!target?.isWarmup) break;
+        if (!target || !setIsWarmup(exercise, setIndex)) break;
 
         const pendingExerciseIndex = pendingIndex();
         const pendingProg = progress[pendingExerciseIndex];
@@ -623,12 +614,6 @@ export function createWorkoutSession({
 
         exercise.sets.splice(setIndex, 1);
         exercise.warmupSetsCount -= 1;
-        let warmupIndex = 0;
-        exercise.sets.forEach((set, index) => {
-          set.index = index + 1;
-          set.totalWarmups = exercise.warmupSetsCount;
-          if (set.isWarmup) set.warmupIndex = ++warmupIndex;
-        });
         if (setIndex < prog.currentSetIndex) prog.currentSetIndex -= 1;
 
         if (!removesPending) break;
@@ -755,7 +740,7 @@ export function createWorkoutSession({
           prog.currentSetIndex = 0;
           prog.currentWeight = initialWeightFor(exercises[i].sets[0]);
           prog.currentReps = exercises[i].sets[0]?.targetReps ?? null;
-          prog.currentRpe = exercises[i].sets[0]?.targetRpe ?? null;
+          prog.currentRpe = setTargetRpe(exercises[i].sets[0]);
         });
         setWrites.length = 0;
         journal = [];
@@ -766,15 +751,16 @@ export function createWorkoutSession({
         const { setId, weight, reps } = event.payload || {};
         if (setId) {
           for (const prog of progress) {
-            const completed = prog.completedSets.find((s) => s.setId === setId);
-            if (completed) {
-              if (weight !== undefined && weight !== null) {
-                completed.weight = weight;
-              }
-              if (reps !== undefined && reps !== null) {
-                completed.reps = reps;
-              }
-              const write = formatSetWrite(completed);
+            const idx = prog.completedSets.findIndex((s) => s.setId === setId);
+            if (idx !== -1) {
+              const prev = prog.completedSets[idx];
+              const updated = {
+                ...prev,
+                ...(weight !== undefined && weight !== null ? { weight } : {}),
+                ...(reps !== undefined && reps !== null ? { reps } : {}),
+              };
+              prog.completedSets[idx] = updated;
+              const write = formatSetWrite(updated);
               if (write) setWrites.push(write);
               break;
             }
@@ -789,20 +775,27 @@ export function createWorkoutSession({
         const prog = progress[exerciseIndex];
         if (!exercise || !prog || !setId) break;
         const before = exercise.sets.length;
-        const template = [...exercise.sets].reverse().find((set) => !set.isWarmup) || exercise.sets[before - 1] || {};
+        let templateIdx = -1;
+        for (let i = before - 1; i >= 0; i--) {
+          if (!setIsWarmup(exercise, i)) {
+            templateIdx = i;
+            break;
+          }
+        }
+        if (templateIdx === -1 && before > 0) templateIdx = before - 1;
+        const template = templateIdx >= 0 ? exercise.sets[templateIdx] : {};
+        const templateWasWarmup = templateIdx >= 0 && setIsWarmup(exercise, templateIdx);
         exercise.workSetsCount += 1;
         exercise.sets.push({
           ...template,
-          index: before + 1,
+          index: undefined,
           setId,
           serverIndex: null,
-          isWarmup: false,
-          warmupIndex: null,
+          targetWeightPercent: templateWasWarmup ? (template.targetWeightPercent ?? null) : null,
           workSetIndex: exercise.workSetsCount,
           completed: null,
           isAppended: true,
         });
-        for (const set of exercise.sets) set.totalWorkSets = exercise.workSetsCount;
         if (state === SESSION_STATES.FINISHED) {
           state = SESSION_STATES.ACTIVE_SET;
           workoutEndTime = null;
@@ -821,12 +814,14 @@ export function createWorkoutSession({
         for (const record of completions) {
           if (!record.setId) continue;
           for (const prog of progress) {
-            const match = prog.completedSets.find((s) => s.setId === record.setId);
-            if (match) {
-              match.isImported = false;
-              if (Number.isFinite(record.completedAt)) {
-                match.completedAt = record.completedAt;
-              }
+            const idx = prog.completedSets.findIndex((s) => s.setId === record.setId);
+            if (idx !== -1) {
+              const prev = prog.completedSets[idx];
+              prog.completedSets[idx] = {
+                ...prev,
+                isImported: false,
+                ...(Number.isFinite(record.completedAt) ? { completedAt: record.completedAt } : {}),
+              };
               break;
             }
           }
@@ -929,9 +924,29 @@ export function createWorkoutSession({
     activeTimer.pausedAt = null;
   }
 
+  function getPendingTargetSet() {
+    const idx = pendingIndex();
+    const exercise = exercises[idx];
+    const prog = progress[idx];
+    if (!exercise || !prog) return null;
+    const setIdx = state === SESSION_STATES.REST ? prog.completedSets.length : prog.currentSetIndex;
+    return exercise.sets[setIdx] || null;
+  }
+
+  function isTimedSet() {
+    if (state !== SESSION_STATES.ACTIVE_SET && state !== SESSION_STATES.REST) return false;
+    const target = getPendingTargetSet();
+    return Boolean(target && Number.isFinite(target.setTimer) && target.setTimer > 0);
+  }
+
+  function hasActiveTimer() {
+    if (!activeTimer || activeTimer.phase === 'READY') return false;
+    return isTimedSet();
+  }
+
   function timedView(timestamp) {
     if (state !== SESSION_STATES.ACTIVE_SET && state !== SESSION_STATES.REST) return null;
-    const target = describePendingSet()?.set;
+    const target = getPendingTargetSet();
     if (!Number.isFinite(target?.setTimer) || target.setTimer <= 0) return null;
     const timer = activeTimer;
     const elapsed = timer ? Math.max(0, Math.floor(((timer.pausedAt ?? timestamp) - timer.startedAt) / 1000)) : 0;
@@ -998,30 +1013,80 @@ export function createWorkoutSession({
     applyEvent(event);
   }
 
+  function findLatestCompletedSet() {
+    let latest = null;
+    for (let i = 0; i < progress.length; i++) {
+      const list = progress[i].completedSets;
+      for (let j = 0; j < list.length; j++) {
+        const item = list[j];
+        if (latest === null || item.completedAt >= latest.completedAt) {
+          latest = item;
+        }
+      }
+    }
+    return latest;
+  }
+
+  function findCompletedSetById(setId) {
+    for (let i = 0; i < progress.length; i++) {
+      const list = progress[i].completedSets;
+      for (let j = 0; j < list.length; j++) {
+        if (list[j].setId === setId) return list[j];
+      }
+    }
+    return null;
+  }
+
+  function getEffectiveStartTime() {
+    if (workoutStartTime !== null) return workoutStartTime;
+    let earliest = null;
+    for (let i = 0; i < progress.length; i++) {
+      const list = progress[i].completedSets;
+      for (let j = 0; j < list.length; j++) {
+        const t = list[j].completedAt;
+        if (earliest === null || t < earliest) earliest = t;
+      }
+    }
+    return earliest;
+  }
+
+  function computeElapsedSeconds(effectiveStartTime, now) {
+    if (effectiveStartTime === null) return 0;
+    const endOrNow = workoutEndTime ?? now;
+    const currentPauseMs = pauseStartedAt !== null ? Math.max(0, endOrNow - pauseStartedAt) : 0;
+    const activeElapsedMs = Math.max(
+      0,
+      endOrNow - effectiveStartTime - totalPausedWorkoutDurationMs - currentPauseMs
+    );
+    return Math.floor(activeElapsedMs / 1000);
+  }
+
   /**
    * The upcoming set as the "Prepare" screen needs it: which exercise, which
    * set of it, and the editable weight / reps / RPE. During an active set this
    * is simply the current set, so one screen can render either state.
    */
-  function describePendingSet() {
+  function describePendingSet(previous = undefined) {
     const idx = pendingIndex();
     const exercise = exercises[idx];
     const prog = progress[idx];
     if (!exercise || !prog) return null;
 
     const setIdx = state === SESSION_STATES.REST ? prog.completedSets.length : prog.currentSetIndex;
-    const completed = allCompletedSets();
-    const previous = completed.length > 0 ? completed[completed.length - 1] : null;
+    const prev = previous === undefined ? findLatestCompletedSet() : previous;
     // Superset partners have independent numeric targets.
     const previousForExercise = prog.completedSets[prog.completedSets.length - 1];
     const set = describeSet(exercise, prog, setIdx);
+    const raw = exercise.raw;
     return {
       exerciseIndex: idx,
       exerciseName: exercise.name,
-      exerciseDetails: combineExerciseDetails(exercise),
-      exerciseImageUrl: exercise.imageUrl,
-      equipment: exercise.equipment ?? null,
-      loadingEquipment: exercise.loadingEquipment ?? null,
+      get exerciseDetails() {
+        return getExerciseDetails(idx);
+      },
+      exerciseImageUrl: raw.imageUrl ?? null,
+      equipment: raw.equipment || null,
+      loadingEquipment: raw.loadingEquipment || null,
       supersetGroup: exercise.supersetGroup ?? null,
       supersetContext: describeSuperset(idx, setIdx),
       setIndex: setIdx,
@@ -1030,8 +1095,8 @@ export function createWorkoutSession({
         i < prog.completedSets.length ? 'completed' : i === setIdx ? 'active' : 'pending'
       ),
       set,
-      changes: previous ? {
-        exercise: previous.exerciseArrayIndex !== idx,
+      changes: prev ? {
+        exercise: prev.exerciseArrayIndex !== idx,
         weight: Boolean(previousForExercise && previousForExercise.weight !== set.weight),
         reps: Boolean(previousForExercise && previousForExercise.reps !== set.reps),
         rpe: Boolean(previousForExercise && previousForExercise.rpe !== set.rpe),
@@ -1125,7 +1190,7 @@ export function createWorkoutSession({
     if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0) return false;
     if (typeof reps !== 'number' || !Number.isInteger(reps) || reps < 0) return false;
 
-    const target = allCompletedSets().find((s) => s.setId === setId);
+    const target = findCompletedSetById(setId);
     if (!target) return false;
     if (target.weight === weight && target.reps === reps) return true;
     applyEvent({
@@ -1154,10 +1219,14 @@ export function createWorkoutSession({
     setWrites.pop();
     const { setId, prevWeight, prevReps } = lastEvent.payload || {};
     for (const prog of progress) {
-      const completed = prog.completedSets.find((s) => s.setId === setId);
-      if (completed) {
-        if (prevWeight !== undefined) completed.weight = prevWeight;
-        if (prevReps !== undefined) completed.reps = prevReps;
+      const idx = prog.completedSets.findIndex((s) => s.setId === setId);
+      if (idx !== -1) {
+        const prev = prog.completedSets[idx];
+        prog.completedSets[idx] = {
+          ...prev,
+          ...(prevWeight !== undefined ? { weight: prevWeight } : {}),
+          ...(prevReps !== undefined ? { reps: prevReps } : {}),
+        };
         break;
       }
     }
@@ -1174,20 +1243,22 @@ export function createWorkoutSession({
   }
 
   function describeSet(exercise, prog, setIdx) {
+    const raw = exercise?.raw || null;
     const target = exercise?.sets[setIdx] || null;
+    const isWarmup = Boolean(target && setIsWarmup(exercise, setIdx));
     return {
       entryId: exercise?.entryId ?? null,
       exerciseId: exercise?.exerciseId ?? null,
-      hasUpdateScript: Boolean(exercise?.hasUpdateScript),
-      promptedVars: exercise?.promptedVars ?? null,
+      hasUpdateScript: Boolean(raw?.hasUpdateScript),
+      promptedVars: raw?.promptedVars ?? null,
       setId: target?.setId ?? null,
-      serverIndex: target?.serverIndex ?? null,
-      isWarmup: Boolean(target?.isWarmup),
-      warmupIndex: target?.warmupIndex ?? null,
-      totalWarmups: target?.totalWarmups ?? 0,
-      workSetIndex: target?.workSetIndex ?? null,
-      totalWorkSets: target?.totalWorkSets ?? exercise?.workSetsCount ?? 0,
-      targetWeightPercent: target?.targetWeightPercent ?? null,
+      serverIndex: target ? setServerIndex(target) : null,
+      isWarmup,
+      warmupIndex: isWarmup ? setIdx + 1 : null,
+      totalWarmups: target ? exercise.warmupSetsCount : 0,
+      workSetIndex: target ? setWorkSetIndex(exercise, setIdx, target) : null,
+      totalWorkSets: exercise?.workSetsCount ?? 0,
+      targetWeightPercent: target && (isWarmup || target.isAppended) ? (target.targetWeightPercent ?? null) : null,
       originalWeight: target?.originalWeight ?? null,
       plates: target?.plates ?? null,
       logRpe: Boolean(target?.logRpe),
@@ -1202,171 +1273,428 @@ export function createWorkoutSession({
       targetWeight: target?.targetWeight ?? null,
       targetReps: target?.targetReps ?? null,
       targetRepsMax: target?.targetRepsMax ?? null,
-      targetRpe: target?.targetRpe ?? null,
+      targetRpe: target ? setTargetRpe(target) : null,
       isAmrap: Boolean(target?.isAmrap),
-      restSeconds: target?.restSeconds ?? null,
+      restSeconds: setRestSeconds(target),
       unit: target?.unit || unit,
+    };
+  }
+
+  function buildOverviewExercises(sc) {
+    const snap = sc.overviewSnapshot;
+    return exercises.map((ex, idx) => {
+      const s = snap[idx];
+      const setsDots = new Array(s.totalSets);
+      for (let setIdx = 0; setIdx < s.totalSets; setIdx++) {
+        if (setIdx < s.completedSetsCount) {
+          setsDots[setIdx] = 'completed';
+        } else if (idx === sc.currentExerciseIndex && setIdx === s.currentSetIndex && sc.state === SESSION_STATES.ACTIVE_SET) {
+          setsDots[setIdx] = 'active';
+        } else {
+          setsDots[setIdx] = 'pending';
+        }
+      }
+      return {
+        index: idx,
+        id: ex.id,
+        entryId: ex.entryId ?? null,
+        exerciseId: ex.exerciseId ?? null,
+        name: ex.name,
+        imageUrl: ex.raw.imageUrl ?? null,
+        supersetGroup: ex.supersetGroup,
+        warmupSetsCount: s.warmupSetsCount,
+        workSetsCount: s.workSetsCount,
+        totalSets: s.totalSets,
+        completedSetsCount: s.completedSetsCount,
+        setsDots,
+        prescriptionSummary: summarizeSets(s.warmupSetsCount, s.workSetsCount, s.firstWorkSet, unit),
+      };
+    });
+  }
+
+  let cachedStatic = null;
+  let cachedStaticRev = -1;
+  let cachedView = null;
+  let cachedViewRev = -1;
+  let cachedViewElapsed = -1;
+  let cachedViewRestRem = null;
+  let cachedViewTimedElap = null;
+
+  function buildStaticView() {
+    let totalVolume = 0;
+    let totalCompletedSetsCount = 0;
+    let earliestCompletedAt = null;
+    let latestCompleted = null;
+    const overviewSnapshot = new Array(progress.length);
+    const completedSnapshot = [];
+    for (let i = 0; i < progress.length; i++) {
+      const ex = exercises[i];
+      const list = progress[i].completedSets;
+      overviewSnapshot[i] = {
+        completedSetsCount: list.length,
+        currentSetIndex: progress[i].currentSetIndex,
+        warmupSetsCount: ex.warmupSetsCount,
+        workSetsCount: ex.workSetsCount,
+        totalSets: ex.sets.length,
+        firstWorkSet: ex.sets[ex.warmupSetsCount] || null,
+      };
+      totalCompletedSetsCount += list.length;
+      for (let j = 0; j < list.length; j++) {
+        const set = list[j];
+        completedSnapshot.push(set);
+        totalVolume += (set.weight || 0) * (set.reps || 0);
+        if (earliestCompletedAt === null || set.completedAt < earliestCompletedAt) {
+          earliestCompletedAt = set.completedAt;
+        }
+        if (latestCompleted === null || set.completedAt >= latestCompleted.completedAt) {
+          latestCompleted = set;
+        }
+      }
+    }
+
+    const effectiveStartTime = workoutStartTime ?? earliestCompletedAt;
+    const exercise = currentExercise();
+    const prog = currentProgress();
+    const hasExercise = Boolean(exercise && prog);
+    const pending = hasExercise ? describePendingSet(latestCompleted) : null;
+    const pendingSet = pending?.set || null;
+    const workoutPaused = hasWorkoutPause();
+
+    const hasTimedSet =
+      (state === SESSION_STATES.ACTIVE_SET || state === SESSION_STATES.REST) &&
+      Number.isFinite(pendingSet?.setTimer) &&
+      pendingSet.setTimer > 0;
+    const readyTimedSet = hasTimedSet && !activeTimer
+      ? {
+          phase: 'READY',
+          side: pendingSet.isUnilateral ? 'LEFT' : null,
+          remaining: pendingSet.setTimer,
+          elapsedSeconds: 0,
+          targetSeconds: pendingSet.setTimer,
+          preparationSeconds: 0,
+          isPaused: Boolean(activePauseReasons.size),
+          isWorkoutPaused: workoutPaused,
+          completedLeftSeconds: null,
+        }
+      : null;
+
+    let restStatic = null;
+    if (restInfo) {
+      restStatic = {
+        identity: restInfo.identity,
+        duration: restInfo.duration,
+        isManuallyPaused: Boolean(restInfo.isPaused),
+        isPaused: Boolean(restInfo.isPaused || workoutPaused),
+        isWorkoutPaused: workoutPaused,
+        pausedRemaining: restInfo.pausedRemaining ?? null,
+        startedAt: restInfo.startedAt,
+        endsAt: restInfo.endsAt,
+        isTransitionToNextExercise: pending ? pending.exerciseIndex !== currentExerciseIndex : false,
+        pendingExerciseIndex: pending ? pending.exerciseIndex : null,
+        nextExerciseName: pending?.exerciseName ?? null,
+        nextExerciseImageUrl: pending?.exerciseImageUrl ?? null,
+        nextEquipment: pending?.equipment ?? null,
+        nextSetIndex: pending?.setIndex ?? null,
+        nextTotalSets: pending?.totalSets ?? null,
+        nextIsWarmup: Boolean(pendingSet?.isWarmup),
+        nextWarmupIndex: pendingSet?.warmupIndex ?? null,
+        nextTotalWarmups: pendingSet?.totalWarmups ?? 0,
+        nextWorkSetIndex: pendingSet?.workSetIndex ?? null,
+        nextTotalWorkSets: pendingSet?.totalWorkSets ?? 0,
+        nextTargetWeight: pendingSet?.weight ?? null,
+        nextTargetReps: pendingSet?.reps ?? null,
+        nextTargetRepsMax: pendingSet?.targetRepsMax ?? null,
+        nextTargetRpe: pendingSet?.targetRpe ?? null,
+        nextIsAmrap: Boolean(pendingSet?.isAmrap),
+        nextLogRpe: Boolean(pendingSet?.logRpe),
+        nextTargetWeightPercent: pendingSet?.targetWeightPercent ?? null,
+        nextPlates: pendingSet?.plates ?? null,
+        nextUnit: pendingSet?.unit ?? unit,
+        nextSupersetGroup: pending?.supersetGroup ?? null,
+        nextSupersetContext: pending?.supersetContext ?? null,
+      };
+    }
+
+    return {
+      state,
+      effectiveStartTime,
+      endedAt: workoutEndTime,
+      isWorkoutPaused: workoutPaused,
+      isManualWorkoutPaused: activePauseReasons.has('manual-workout'),
+      isNativeWorkoutPaused: activePauseReasons.has('native-workout'),
+      totalVolume,
+      totalCompletedSetsCount,
+      hasExercise,
+      currentExerciseIndex: hasExercise ? currentExerciseIndex : 0,
+      exerciseId: hasExercise ? (exercise.exerciseId || exercise.id) : null,
+      entryId: hasExercise ? (exercise.entryId ?? exercise.id) : null,
+      exerciseName: hasExercise ? exercise.name : null,
+      exerciseImageUrl: hasExercise ? (exercise.raw.imageUrl ?? null) : null,
+      loadingEquipment: hasExercise ? (exercise.raw.loadingEquipment || null) : null,
+      supersetGroup: hasExercise ? exercise.supersetGroup : null,
+      supersetContext: hasExercise ? describeSuperset(currentExerciseIndex, prog.currentSetIndex) : null,
+      totalSets: hasExercise ? exercise.sets.length : 0,
+      currentSetIndex: hasExercise ? prog.currentSetIndex : 0,
+      exerciseSetsDots: hasExercise
+        ? exercise.sets.map((_, setIdx) => {
+            if (setIdx < prog.completedSets.length) return 'completed';
+            if (setIdx === prog.currentSetIndex && state === SESSION_STATES.ACTIVE_SET) return 'active';
+            return 'pending';
+          })
+        : [],
+      currentSet: hasExercise ? describeSet(exercise, prog, prog.currentSetIndex) : null,
+      completedSets: hasExercise ? [...prog.completedSets] : [],
+      pending,
+      pendingSet,
+      hasTimedSet,
+      readyTimedSet,
+      restStatic,
+      overviewSnapshot,
+      completedSnapshot,
+      overviewExercises: undefined,
+      allCompletedSets: undefined,
+    };
+  }
+
+  function buildRestForTime(rs, remaining) {
+    const nextIdx = rs.pendingExerciseIndex;
+    return {
+      identity: rs.identity,
+      duration: rs.duration,
+      remaining,
+      isPaused: rs.isPaused,
+      isWorkoutPaused: rs.isWorkoutPaused,
+      pausedRemaining: rs.pausedRemaining,
+      isOvertime: !rs.isManuallyPaused && remaining <= 0,
+      startedAt: rs.startedAt,
+      endsAt: rs.endsAt,
+      isTransitionToNextExercise: rs.isTransitionToNextExercise,
+      nextExerciseName: rs.nextExerciseName,
+      get nextExerciseDetails() {
+        return nextIdx === null ? null : getExerciseDetails(nextIdx);
+      },
+      nextExerciseImageUrl: rs.nextExerciseImageUrl,
+      nextEquipment: rs.nextEquipment,
+      nextSetIndex: rs.nextSetIndex,
+      nextTotalSets: rs.nextTotalSets,
+      nextIsWarmup: rs.nextIsWarmup,
+      nextWarmupIndex: rs.nextWarmupIndex,
+      nextTotalWarmups: rs.nextTotalWarmups,
+      nextWorkSetIndex: rs.nextWorkSetIndex,
+      nextTotalWorkSets: rs.nextTotalWorkSets,
+      nextTargetWeight: rs.nextTargetWeight,
+      nextTargetReps: rs.nextTargetReps,
+      nextTargetRepsMax: rs.nextTargetRepsMax,
+      nextTargetRpe: rs.nextTargetRpe,
+      nextIsAmrap: rs.nextIsAmrap,
+      nextLogRpe: rs.nextLogRpe,
+      nextTargetWeightPercent: rs.nextTargetWeightPercent,
+      nextPlates: rs.nextPlates,
+      nextUnit: rs.nextUnit,
+      nextSupersetGroup: rs.nextSupersetGroup,
+      nextSupersetContext: rs.nextSupersetContext,
+    };
+  }
+
+  function buildTimedForTime(sc, restRem, timedElap) {
+    if (!sc.hasTimedSet) return null;
+    if (!activeTimer) return sc.readyTimedSet;
+    const timer = activeTimer;
+    return {
+      phase: timer.phase || 'READY',
+      side: timer.side ?? (sc.pendingSet.isUnilateral ? 'LEFT' : null),
+      remaining: timer.phase === 'REST'
+        ? (restRem ?? 0)
+        : (timer.phase === 'GET_READY' ? timer.readySeconds : timer.targetSeconds) - timedElap,
+      elapsedSeconds: timer.phase === 'WORK' ? timedElap : 0,
+      targetSeconds: timer.targetSeconds ?? sc.pendingSet.setTimer,
+      preparationSeconds: timer.readySeconds ?? 0,
+      isPaused: Boolean(timer.manualPaused || activePauseReasons.size),
+      isWorkoutPaused: sc.isWorkoutPaused,
+      completedLeftSeconds: timer.completedLeftSeconds ?? null,
+    };
+  }
+
+  function readOverviewExercises(sc) {
+    if (sc.overviewExercises === undefined) {
+      sc.overviewExercises = buildOverviewExercises(sc);
+      sc.overviewSnapshot = null;
+    }
+    return sc.overviewExercises;
+  }
+
+  function readAllCompletedSets(sc) {
+    if (sc.allCompletedSets === undefined) {
+      sc.allCompletedSets = sc.completedSnapshot.sort((a, b) => a.completedAt - b.completedAt);
+      sc.completedSnapshot = null;
+    }
+    return sc.allCompletedSets;
+  }
+
+  function buildViewObject(sc, elapsedSeconds, restRem, timedElap) {
+    const timedSet = buildTimedForTime(sc, restRem, timedElap);
+    const rest = sc.restStatic ? buildRestForTime(sc.restStatic, restRem) : null;
+    if (sc.hasExercise) {
+      const exIdx = sc.currentExerciseIndex;
+      return {
+        timedSet,
+        state: sc.state,
+        unit,
+        programId: planProgramId,
+        programName: planProgramName,
+        dayName: planDayName,
+        week: planWeek,
+        dayInWeek: planDayInWeek,
+        programVersion: planProgramVersion,
+        elapsedSeconds,
+        startedAt: sc.effectiveStartTime,
+        endedAt: sc.endedAt,
+        isWorkoutPaused: sc.isWorkoutPaused,
+        isManualWorkoutPaused: sc.isManualWorkoutPaused,
+        isNativeWorkoutPaused: sc.isNativeWorkoutPaused,
+        totalVolume: sc.totalVolume,
+        totalCompletedSetsCount: sc.totalCompletedSetsCount,
+        totalExercises: exercises.length,
+        get overviewExercises() {
+          return readOverviewExercises(sc);
+        },
+        get allCompletedSets() {
+          return readAllCompletedSets(sc);
+        },
+        currentExerciseIndex: sc.currentExerciseIndex,
+        exerciseId: sc.exerciseId,
+        entryId: sc.entryId,
+        exerciseName: sc.exerciseName,
+        get exerciseDetails() {
+          return getExerciseDetails(exIdx);
+        },
+        exerciseImageUrl: sc.exerciseImageUrl,
+        loadingEquipment: sc.loadingEquipment,
+        supersetGroup: sc.supersetGroup,
+        supersetContext: sc.supersetContext,
+        totalSets: sc.totalSets,
+        currentSetIndex: sc.currentSetIndex,
+        exerciseSetsDots: sc.exerciseSetsDots,
+        currentSet: sc.currentSet,
+        completedSets: sc.completedSets,
+        pending: sc.pending,
+        rest,
+      };
+    }
+    return {
+      timedSet,
+      state: sc.state,
+      unit,
+      programId: planProgramId,
+      programName: planProgramName,
+      dayName: planDayName,
+      week: planWeek,
+      dayInWeek: planDayInWeek,
+      programVersion: planProgramVersion,
+      elapsedSeconds,
+      startedAt: sc.effectiveStartTime,
+      endedAt: sc.endedAt,
+      isWorkoutPaused: sc.isWorkoutPaused,
+      isManualWorkoutPaused: sc.isManualWorkoutPaused,
+      isNativeWorkoutPaused: sc.isNativeWorkoutPaused,
+      totalVolume: sc.totalVolume,
+      totalCompletedSetsCount: sc.totalCompletedSetsCount,
+      totalExercises: exercises.length,
+      get overviewExercises() {
+        return readOverviewExercises(sc);
+      },
+      get allCompletedSets() {
+        return readAllCompletedSets(sc);
+      },
+      currentExerciseIndex: 0,
+      exerciseId: null,
+      entryId: null,
+      exerciseName: null,
+      supersetGroup: null,
+      supersetContext: null,
+      totalSets: 0,
+      currentSetIndex: 0,
+      exerciseSetsDots: [],
+      currentSet: null,
+      completedSets: [],
+      rest: null,
     };
   }
 
   return {
     state: () => state,
-    view(now = Date.now()) {
-      const exercise = currentExercise();
-      const prog = currentProgress();
-      const completed = allCompletedSets();
-
-      const totalVolume = completed.reduce(
-        (sum, set) => sum + (set.weight || 0) * (set.reps || 0),
-        0
-      );
-
-      const effectiveStartTime =
-        workoutStartTime ?? (completed.length > 0 ? completed[0].completedAt : null);
-
-      const currentPauseMs =
-        pauseStartedAt !== null ? Math.max(0, (workoutEndTime ?? now) - pauseStartedAt) : 0;
-      const activeElapsedMs =
-        effectiveStartTime === null
-          ? 0
-          : Math.max(
-              0,
-              (workoutEndTime ?? now) - effectiveStartTime - totalPausedWorkoutDurationMs - currentPauseMs
-            );
-      const elapsedSeconds = Math.floor(activeElapsedMs / 1000);
-
-      let rest = null;
-      if (restInfo) {
-        const pending = describePendingSet();
-        const pendingSet = pending?.set || null;
-        const workoutPaused = hasWorkoutPause();
-        const remaining = restRemaining(now);
-        rest = {
-          identity: restInfo.identity,
-          duration: restInfo.duration,
-          remaining,
-          isPaused: Boolean(restInfo.isPaused || workoutPaused),
-          isWorkoutPaused: workoutPaused,
-          pausedRemaining: restInfo.pausedRemaining ?? null,
-          isOvertime: !restInfo.isPaused && remaining <= 0,
-          startedAt: restInfo.startedAt,
-          endsAt: restInfo.endsAt,
-          isTransitionToNextExercise:
-            pending ? pending.exerciseIndex !== currentExerciseIndex : false,
-          nextExerciseName: pending?.exerciseName ?? null,
-          nextExerciseDetails: pending?.exerciseDetails ?? null,
-          nextExerciseImageUrl: pending?.exerciseImageUrl ?? null,
-          nextEquipment: pending?.equipment ?? null,
-          nextSetIndex: pending?.setIndex ?? null,
-          nextTotalSets: pending?.totalSets ?? null,
-          nextIsWarmup: Boolean(pendingSet?.isWarmup),
-          nextWarmupIndex: pendingSet?.warmupIndex ?? null,
-          nextTotalWarmups: pendingSet?.totalWarmups ?? 0,
-          nextWorkSetIndex: pendingSet?.workSetIndex ?? null,
-          nextTotalWorkSets: pendingSet?.totalWorkSets ?? 0,
-          nextTargetWeight: pendingSet?.weight ?? null,
-          nextTargetReps: pendingSet?.reps ?? null,
-          nextTargetRepsMax: pendingSet?.targetRepsMax ?? null,
-          nextTargetRpe: pendingSet?.targetRpe ?? null,
-          nextIsAmrap: Boolean(pendingSet?.isAmrap),
-          nextLogRpe: Boolean(pendingSet?.logRpe),
-          nextTargetWeightPercent: pendingSet?.targetWeightPercent ?? null,
-          nextPlates: pendingSet?.plates ?? null,
-          nextUnit: pendingSet?.unit ?? unit,
-          nextSupersetGroup: pending?.supersetGroup ?? null,
-          nextSupersetContext: pending?.supersetContext ?? null,
-        };
-      }
-
-      const overviewExercises = exercises.map((ex, idx) => {
-        const p = progress[idx];
-        return {
-          index: idx,
-          id: ex.id,
-          entryId: ex.entryId ?? null,
-          exerciseId: ex.exerciseId ?? null,
-          name: ex.name,
-          imageUrl: ex.imageUrl ?? null,
-          supersetGroup: ex.supersetGroup,
-          warmupSetsCount: ex.warmupSetsCount,
-          workSetsCount: ex.workSetsCount,
-          totalSets: ex.sets.length,
-          completedSetsCount: p.completedSets.length,
-          setsDots: ex.sets.map((_, setIdx) => {
-            if (setIdx < p.completedSets.length) return 'completed';
-            if (idx === currentExerciseIndex && setIdx === p.currentSetIndex && state === SESSION_STATES.ACTIVE_SET) {
-              return 'active';
-            }
-            return 'pending';
-          }),
-          prescriptionSummary: summarizeSets(ex, unit),
-        };
-      });
-
-      const base = {
-        timedSet: timedView(now),
-        state,
-        unit,
-        programId: plan?.programId ?? null,
-        programName: plan?.programName ?? null,
-        dayName: plan?.dayName ?? null,
-        week: plan?.week ?? null,
-        dayInWeek: plan?.dayInWeek ?? null,
-        programVersion: plan?.programVersion ?? null,
-        elapsedSeconds,
-        startedAt: effectiveStartTime,
-        endedAt: workoutEndTime,
-        isWorkoutPaused: hasWorkoutPause(),
-        isManualWorkoutPaused: activePauseReasons.has('manual-workout'),
-        isNativeWorkoutPaused: activePauseReasons.has('native-workout'),
-        totalVolume,
-        totalCompletedSetsCount: completed.length,
-        totalExercises: exercises.length,
-        overviewExercises,
-        allCompletedSets: completed,
-      };
-
-      if (!exercise || !prog) {
-        return {
-          ...base,
-          currentExerciseIndex: 0,
-          exerciseId: null,
-          entryId: null,
-          exerciseName: null,
-          supersetGroup: null,
-          supersetContext: null,
-          totalSets: 0,
-          currentSetIndex: 0,
-          exerciseSetsDots: [],
-          currentSet: null,
-          completedSets: [],
-          rest: null,
-        };
-      }
-
+    getStartedAt: () => getEffectiveStartTime(),
+    getEndedAt: () => workoutEndTime,
+    getProgramId: () => planProgramId,
+    getCurrentExerciseIndex: () => currentExerciseIndex,
+    getTotalExercises: () => exercises.length,
+    isWorkoutPaused: () => hasWorkoutPause(),
+    hasActiveTimer: () => hasActiveTimer(),
+    isTimedSet: () => isTimedSet(),
+    hasPendingSet: () => getPendingTargetSet() !== null,
+    getPendingEntryId: () => {
+      const ex = exercises[pendingIndex()];
+      return ex ? (ex.entryId ?? null) : null;
+    },
+    getCurrentEntryId: () => {
+      const ex = currentExercise();
+      return ex ? (ex.entryId ?? ex.id) : null;
+    },
+    getElapsedSeconds: (now = Date.now()) => computeElapsedSeconds(getEffectiveStartTime(), now),
+    getRestRemaining: (now = Date.now()) => (restInfo ? restRemaining(now) : null),
+    getRestTotal: () => (restInfo ? restInfo.duration : null),
+    isRestPaused: () => Boolean(restInfo && (restInfo.isPaused || hasWorkoutPause())),
+    isRestOvertime: (now = Date.now()) => Boolean(restInfo && !restInfo.isPaused && restRemaining(now) <= 0),
+    getRestTiming: (now = Date.now()) => {
+      if (!restInfo) return null;
+      const remaining = restRemaining(now);
       return {
-        ...base,
-        currentExerciseIndex,
-        exerciseId: exercise.exerciseId || exercise.id,
-        entryId: exercise.entryId ?? exercise.id,
-        exerciseName: exercise.name,
-        exerciseDetails: combineExerciseDetails(exercise),
-        exerciseImageUrl: exercise.imageUrl,
-        loadingEquipment: exercise.loadingEquipment ?? null,
-        supersetGroup: exercise.supersetGroup,
-        supersetContext: describeSuperset(currentExerciseIndex, prog.currentSetIndex),
-        totalSets: exercise.sets.length,
-        currentSetIndex: prog.currentSetIndex,
-        exerciseSetsDots: exercise.sets.map((_, setIdx) => {
-          if (setIdx < prog.completedSets.length) return 'completed';
-          if (setIdx === prog.currentSetIndex && state === SESSION_STATES.ACTIVE_SET) return 'active';
-          return 'pending';
-        }),
-        currentSet: describeSet(exercise, prog, prog.currentSetIndex),
-        completedSets: [...prog.completedSets],
-        pending: describePendingSet(),
-        rest,
+        remaining,
+        total: restInfo.duration,
+        paused: Boolean(restInfo.isPaused || hasWorkoutPause()),
+        overtime: !restInfo.isPaused && remaining <= 0,
       };
+    },
+    getJournalLength: () => journal.length,
+    getCompletedSetCount: () => {
+      let total = 0;
+      for (let i = 0; i < progress.length; i++) total += progress[i].completedSets.length;
+      return total;
+    },
+    getWorkoutSetWritesCount: () => setWrites.length,
+
+    view(now = Date.now()) {
+      let didFullBuild = false;
+      if (cachedStatic === null || cachedStaticRev !== journalRevision) {
+        cachedStatic = buildStaticView();
+        cachedStaticRev = journalRevision;
+        cachedView = null;
+        didFullBuild = true;
+      }
+
+      const elapsedSeconds = computeElapsedSeconds(cachedStatic.effectiveStartTime, now);
+      const restRem = restInfo ? restRemaining(now) : null;
+      const timedElap = cachedStatic.hasTimedSet && activeTimer
+        ? Math.max(0, Math.floor(((activeTimer.pausedAt ?? now) - activeTimer.startedAt) / 1000))
+        : null;
+
+      if (
+        cachedView !== null &&
+        cachedViewRev === journalRevision &&
+        cachedViewElapsed === elapsedSeconds &&
+        cachedViewRestRem === restRem &&
+        cachedViewTimedElap === timedElap
+      ) {
+        return cachedView;
+      }
+
+      cachedView = buildViewObject(cachedStatic, elapsedSeconds, restRem, timedElap);
+      cachedViewRev = journalRevision;
+      cachedViewElapsed = elapsedSeconds;
+      cachedViewRestRem = restRem;
+      cachedViewTimedElap = timedElap;
+      if (onViewBuild) onViewBuild({ full: didFullBuild });
+      return cachedView;
     },
 
     startWorkout({ timestamp = Date.now() } = {}) {
@@ -1382,9 +1710,9 @@ export function createWorkoutSession({
         }
         return;
       }
-      if (!timedView(timestamp)) return;
+      if (!isTimedSet()) return;
       let readySeconds = Math.max(0, Number.isFinite(getReadySeconds) ? getReadySeconds : 5);
-      const target = describePendingSet()?.set;
+      const target = getPendingTargetSet();
       if (!target?.setTimer) return;
       const hadRest = Boolean(restInfo);
       if (restInfo) {
@@ -1398,7 +1726,7 @@ export function createWorkoutSession({
         applyEvent({ type: EVENT_TYPES.NEXT_SET, timestamp });
       }
       // Existing rest belongs to the previous set; the next set's rest cannot shorten it.
-      if (!hadRest && target.restSeconds === 0) readySeconds = 0;
+      if (!hadRest && setRestSeconds(target) === 0) readySeconds = 0;
       startTimerSide(target.isUnilateral ? 'LEFT' : null, target, timestamp, readySeconds);
     },
 
@@ -1438,9 +1766,9 @@ export function createWorkoutSession({
       if (timer?.phase !== 'WORK' || timer.isWorkoutPaused) return;
       // Repeated native clicks must not complete a side that has only just started.
       if (timer.elapsedSeconds === 0) return;
-      const target = describePendingSet()?.set;
+      const target = getPendingTargetSet();
       if (timer.side === 'LEFT') {
-        const ready = target.restSeconds === 0 ? 0 : Math.max(0, getReadySeconds);
+        const ready = setRestSeconds(target) === 0 ? 0 : Math.max(0, getReadySeconds);
         startTimerSide('RIGHT', target, timestamp, ready, timer.elapsedSeconds);
         return;
       }
@@ -1448,7 +1776,7 @@ export function createWorkoutSession({
       const exercise = currentExercise();
       applyEvent({ type: EVENT_TYPES.COMPLETE_SET, timestamp, payload: {
         exerciseIndex: exercise.index, setIndex: prog.currentSetIndex + 1,
-        entryId: exercise.entryId, setId: target.setId,
+        entryId: exercise.entryId, setId: target.setId ?? null,
         weight: prog.currentWeight, reps: prog.currentReps, rpe: prog.currentRpe,
         setTimer: timer.elapsedSeconds, setTimerLeft: timer.completedLeftSeconds,
         unit: target.unit || unit,
@@ -1513,17 +1841,21 @@ export function createWorkoutSession({
     skipWarmup({ timestamp = Date.now() } = {}) {
       if (state !== SESSION_STATES.ACTIVE_SET && state !== SESSION_STATES.REST) return false;
       if (activeTimer) return false;
-      const pending = describePendingSet();
-      if (!pending?.set?.isWarmup) return false;
-      const exercise = exercises[pending.exerciseIndex];
+      const idx = pendingIndex();
+      const exercise = exercises[idx];
+      const prog = progress[idx];
+      if (!exercise || !prog) return false;
+      const setIdx = state === SESSION_STATES.REST ? prog.completedSets.length : prog.currentSetIndex;
+      const target = exercise.sets[setIdx];
+      if (!target || !setIsWarmup(exercise, setIdx)) return false;
       applyEvent({
         type: EVENT_TYPES.SKIP_WARMUP,
         timestamp,
         payload: {
           exerciseIndex: exercise.index,
-          setIndex: pending.setIndex + 1,
+          setIndex: setIdx + 1,
           entryId: exercise.entryId,
-          setId: pending.set.setId,
+          setId: target.setId ?? null,
         },
       });
       return true;
@@ -1636,7 +1968,7 @@ export function createWorkoutSession({
     },
 
     getCompletedSet: (setId) => {
-      const set = allCompletedSets().find((item) => item.setId === setId);
+      const set = findCompletedSetById(setId);
       return set ? { ...set } : null;
     },
     canCorrectLastSet: () => canCorrectLastSet(),
@@ -1697,15 +2029,15 @@ function formatSetWrite(set) {
   };
 }
 
-function summarizeSets(ex, unit) {
-  const workSets = (ex.sets || []).filter((s) => !s.isWarmup);
-  if (workSets.length === 0) return '';
-  const first = workSets[0];
-  const reps = first.targetRepsMax ? `${first.targetReps}-${first.targetRepsMax}` : first.targetReps;
-  const weight = first.targetWeight === null ? '-' : `${first.targetWeight}${first.unit || unit}`;
-  const workStr = `${workSets.length} × ${reps} · ${weight}`;
-  if (ex.warmupSetsCount > 0) {
-    return `${ex.warmupSetsCount}W + ${workStr}`;
+function summarizeSets(warmupSetsCount, workSetsCount, first, unit) {
+  if (!workSetsCount || !first) return '';
+  const targetReps = first.targetReps ?? null;
+  const targetWeight = first.targetWeight ?? null;
+  const reps = first.targetRepsMax ? `${targetReps}-${first.targetRepsMax}` : targetReps;
+  const weight = targetWeight === null ? '-' : `${targetWeight}${first.unit || unit}`;
+  const workStr = `${workSetsCount} × ${reps} · ${weight}`;
+  if (warmupSetsCount > 0) {
+    return `${warmupSetsCount}W + ${workStr}`;
   }
   return workStr;
 }

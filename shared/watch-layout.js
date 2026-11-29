@@ -24,14 +24,34 @@ export const ACTIVE_SET_ACTION_LAYOUT = Object.freeze({
   width: 312,
 });
 
+// The minus button starts at x 74 and the plus button ends at x 406; the value and label box takes
+// what is left between them, a gap clear of both, so a wide value can never paint over a button.
+const STEPPER_MINUS_X = 74;
+const STEPPER_PLUS_RIGHT = 406;
+const STEPPER_VALUE_GAP = 6;
+
 export function stepperRowLayout(rowHeight, hasLabel = true) {
   const labelHeight = hasLabel ? TYPOGRAPHY.micro + 2 : 0;
   const valueHeight = rowHeight - labelHeight;
+  const valueX = STEPPER_MINUS_X + rowHeight + STEPPER_VALUE_GAP;
+  const plusX = STEPPER_PLUS_RIGHT - rowHeight;
   return {
     valueHeight,
     labelHeight,
     labelOffsetY: valueHeight,
+    minusX: STEPPER_MINUS_X,
+    plusX,
+    valueX,
+    valueWidth: plusX - STEPPER_VALUE_GAP - valueX,
   };
+}
+
+// Digits and capitals of the watch font average about 0.6 em, so a text wider than its box is
+// shrunk in proportion instead of running under a button.
+export function fitStepperValueSize(text, width, size = TYPOGRAPHY.value, minimum = TYPOGRAPHY.micro) {
+  const needed = String(text).length * 0.6 * size;
+  if (needed <= width) return size;
+  return Math.max(minimum, Math.floor(size * width / needed));
 }
 export const TIMED_SET_LAYOUT = Object.freeze({
   centerX: 240, centerY: 232, radius: 76, horizontalRadius: 84, dotSize: 12, segments: 12,
@@ -162,14 +182,39 @@ export function activeSetLayout(set) {
   };
 }
 
-export function extensionActiveSetLayout(set) {
+// A stepper the lifter hid still shows when its set needs the value typed in: the AMRAP reps, the
+// weight a set asks for, and the RPE a set logs.
+const REQUIRED_STEPPER = {
+  weight: (set) => Boolean(set?.askWeight),
+  reps: (set) => Boolean(set?.isAmrap),
+  rpe: (set) => Boolean(set?.logRpe),
+};
+
+// Rows left after hiding some steppers keep the geometry of the screen with that many rows, and a
+// single row takes the middle of the free area, so nothing leaves a gap or an untappable hole.
+const SINGLE_ROW_Y = 218;
+
+export function extensionActiveSetLayout(set, hidden = {}) {
   const layout = activeSetLayout(set);
+  const keys = layout.rows.map(({ key }) => key).filter((key) => !hidden[key] || REQUIRED_STEPPER[key](set));
+  let shown = layout;
+  if (keys.length !== layout.rows.length) {
+    const source = keys.length === 3 ? ACTIVE_SET_LAYOUT.withRpe : ACTIVE_SET_LAYOUT.withoutRpe;
+    const rowYs = keys.length === 1 ? [SINGLE_ROW_Y] : source.rowYs;
+    shown = {
+      ...layout,
+      rowHeight: source.rowHeight,
+      actionY: source.actionY,
+      actionHeight: source.actionHeight,
+      rows: keys.map((key, index) => ({ key, y: rowYs[index] })),
+    };
+  }
   const availableHeight =
-    EXTENSION_CLOCK_LAYOUT.y - EXTENSION_CLOCK_LAYOUT.minimumActionGap - layout.actionY;
+    EXTENSION_CLOCK_LAYOUT.y - EXTENSION_CLOCK_LAYOUT.minimumActionGap - shown.actionY;
 
   return {
-    ...layout,
-    actionHeight: Math.min(layout.actionHeight, availableHeight),
+    ...shown,
+    actionHeight: Math.min(shown.actionHeight, availableHeight),
   };
 }
 

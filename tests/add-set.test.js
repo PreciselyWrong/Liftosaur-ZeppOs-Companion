@@ -119,7 +119,7 @@ test('the controller sends an extra set as an append, saves it, and the account 
   const link = createPhoneLink(cloud);
   link.setAuto(true);
   let clock = 1_700_000_000_000;
-  const controller = createWorkoutController({ now: () => clock, request: link.request });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock, request: link.request });
   const { workout } = await cloud.client.startRunningWorkout({ startTime: clock });
   controller.loadPlan(workoutToDayPlan(workout), { sync: { mode: 'DIRECT', startConfirmed: true } });
   controller.startWorkout();

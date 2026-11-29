@@ -106,7 +106,7 @@ test('the controller persists local actions before their network calls', () => {
 test('direct finish sends exact timestamps and non-empty intervals', () => {
   const source = readWorkoutController();
   const finish = source.slice(source.indexOf('async function finishWorkoutRemote()'), source.indexOf('async function discardWorkoutRemote()'));
-  assert.match(finish, /startTime:\s*view\.startedAt/);
+  assert.match(finish, /startTime:\s*startedAt/);
   assert.match(finish, /endTime/);
   assert.match(finish, /getIntervals\(endTime\)/);
   assert.match(finish, /intervals\.length > 0/);
@@ -183,9 +183,18 @@ test('a set batch acknowledgement is checked as one and never adopted as a worko
 test('start response avoids the QuickJS optional-chain stack bug', () => {
   const source = readWorkoutController();
   const start = source.slice(source.indexOf('function ensureDirectWorkoutStarted()'), source.indexOf('function synchronizeDirectSets()'));
+  const response = start.slice(start.indexOf('directStartPromise = (async () => {'), start.indexOf('} catch (err) {'));
   assert.doesNotMatch(start, /res\.payload\?\.workout/);
-  assert.match(start, /const payloadObj = res \? res\.payload : null/);
-  assert.match(start, /const returnedWorkout = payloadObj \? payloadObj\.workout : null/);
+  assert.doesNotMatch(start, /payloadObj\?\./);
+  assert.match(response, /const payloadObj = expectReply\(MESSAGE_TYPES\.START_WORKOUT, res\)/);
+  assert.match(response, /const returnedWorkout = readPlan\(payloadObj\)/);
+  // The Companion reads the reply through the raw adapter, so the guard must hold wherever that code lives.
+  const raw = source.slice(source.indexOf('function createRawPlanAdapter('), source.indexOf('    complete(snapshot) {'));
+  const readPlan = source.slice(source.indexOf('function readPlan('), source.indexOf('function phoneIsCurrent('));
+  for (const [name, code] of [['start response', response], ['raw adapter read path', raw], ['readPlan', readPlan]]) {
+    assert.doesNotMatch(code, /\?\./, `${name} must not use optional chaining`);
+    assert.doesNotMatch(code, /\?\?/, `${name} must not use nullish coalescing`);
+  }
 });
 
 test('shows pending synchronization instead of hiding an offline queue', () => {
@@ -236,7 +245,7 @@ test('server adoption preserves the watch navigation anchor unless explicitly di
   const source = readWorkoutController();
   const apply = source.slice(source.indexOf('function applyAdoptedSnapshot('), source.indexOf('async function adoptCurrentWorkout('));
   assert.match(apply, /resumeFromEntryId/);
-  assert.match(apply, /session\.view\(now\(\)\)\.entryId/);
+  assert.match(apply, /session\.getCurrentEntryId\(\)/);
   const adopt = source.slice(source.indexOf('async function adoptCurrentWorkout('), source.indexOf('async function finishWorkoutRemote()'));
   assert.match(adopt, /preserveNavigation/);
 });

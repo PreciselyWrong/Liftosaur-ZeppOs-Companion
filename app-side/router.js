@@ -6,9 +6,58 @@
  * guess about programs, days, weights or progressions to hide.
  */
 
-import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply } from '../shared/protocol.js';
+import { MESSAGE_TYPES, ERROR_CODES, validateEnvelope, createPong, createError, createReply, workoutSignature } from '../shared/protocol.js';
 import { isValidReply } from '../shared/protocol-schema.js';
-import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
+import { createWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, storeWatchHealth, WORKOUT_DIAGNOSTICS_ENABLED_KEY } from '../shared/workout-diagnostics.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
+import { encodeCompactPlan } from '../shared/compact-plan.js';
+import { projectWorkout } from './workout-service.js';
+
+function stripAccept(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { compact: false, clean: payload };
+  }
+  const compact = payload.accept === 1;
+  if (!Object.prototype.hasOwnProperty.call(payload, 'accept')) {
+    return { compact, clean: payload };
+  }
+  const clean = { ...payload };
+  delete clean.accept;
+  return { compact, clean: Object.keys(clean).length ? clean : undefined };
+}
+
+// A service that answers raw workouts: the account unit still wins over the unit of the first weighted set.
+async function compactFallback(service, result, isCurrent, incomingSig) {
+  if (!result || result.plan !== undefined || result.unchanged === true) return result;
+  if (!result.workout) return { plan: null };
+  let units = null;
+  try {
+    const settings = await service.getSettings();
+    units = settings && settings.units ? settings.units : null;
+  } catch {
+    // Without settings the plan takes the unit of its own sets.
+  }
+  const plan = encodeCompactPlan(workoutToDayPlan(result.workout, { isCurrent, units }));
+  const rev = workoutSignature(plan);
+  if (typeof incomingSig === 'string' && incomingSig === rev) return { unchanged: true };
+  plan.rev = rev;
+  return { plan };
+}
+
+function validateSelection(payload, checkStartTime) {
+  if (payload === undefined || payload === null) return null;
+  if (typeof payload !== 'object' || Array.isArray(payload)) return 'payload must be an object';
+  const { week, dayInWeek, startTime } = payload;
+  const hasWeek = week !== undefined && week !== null;
+  const hasDay = dayInWeek !== undefined && dayInWeek !== null;
+  if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
+    return 'week and dayInWeek must appear together as finite numbers';
+  }
+  if (checkStartTime && startTime !== undefined && startTime !== null && !Number.isFinite(startTime)) {
+    return 'startTime must be a finite number';
+  }
+  return null;
+}
 
 export function createSideRouter({ programService = null, workoutService = null, workoutAbandoner = null, exerciseImageService = null, diagnosticsStorage = null, log = console.log } = {}) {
   function notConfigured(message) {
@@ -99,23 +148,12 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.GET_WORKOUT_NEXT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const payload = rawMessage.payload;
-            if (payload !== undefined && payload !== null) {
-              if (typeof payload !== 'object' || Array.isArray(payload)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'payload must be an object');
-              }
-              const { week, dayInWeek } = payload;
-              const hasWeek = week !== undefined && week !== null;
-              const hasDay = dayInWeek !== undefined && dayInWeek !== null;
-              if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
-                return createError(
-                  rawMessage,
-                  ERROR_CODES.INVALID_ENVELOPE,
-                  'week and dayInWeek must appear together as finite numbers'
-                );
-              }
-            }
-            const result = await workoutService.getNextWorkout(payload || undefined);
+            const invalid = validateSelection(rawMessage.payload, false);
+            if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
+            const { compact, clean } = stripAccept(rawMessage.payload);
+            const result = compact
+              ? await compactFallback(workoutService, await workoutService.getNextWorkout(clean, { compact: true }), false, null)
+              : await workoutService.getNextWorkout(rawMessage.payload || undefined);
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_NEXT_DATA, result);
           } catch (err) {
             return apiFailure(rawMessage, err);
@@ -124,7 +162,37 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.GET_WORKOUT_CURRENT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const result = await workoutService.getCurrentWorkout();
+            const p = rawMessage.payload;
+            const isObj = p !== null && typeof p === 'object' && !Array.isArray(p);
+            const compact = isObj && p.accept === 1;
+            const hasSig = isObj && Object.prototype.hasOwnProperty.call(p, 'signature');
+            const options = {};
+            if (compact) options.compact = true;
+            if (isObj && Number.isFinite(p.startTime)) options.knownStartTime = p.startTime;
+            if (hasSig) {
+              options.includeSignature = true;
+              options.signature = p.signature;
+            }
+            const rawResult = await workoutService.getCurrentWorkout(Object.keys(options).length ? options : undefined);
+            const result = compact ? await compactFallback(workoutService, rawResult, true, hasSig ? p.signature : null) : rawResult;
+            if (result && result.unchanged === true) {
+              return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, { unchanged: true });
+            }
+            if (compact) {
+              return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
+            }
+            const w = result && result.workout;
+            if (hasSig && w && Array.isArray(w.entries) && Number.isFinite(w.startTime)) {
+              if (typeof result.signature === 'string') {
+                return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
+              }
+              const signature = workoutSignature(projectWorkout(w, 1));
+              return createReply(
+                rawMessage,
+                MESSAGE_TYPES.WORKOUT_CURRENT_DATA,
+                typeof p.signature === 'string' && p.signature === signature ? { unchanged: true } : { ...result, signature }
+              );
+            }
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, result);
           } catch (err) {
             return apiFailure(rawMessage, err);
@@ -133,27 +201,16 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.START_WORKOUT:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            const payload = rawMessage.payload;
-            if (payload !== undefined && payload !== null) {
-              if (typeof payload !== 'object' || Array.isArray(payload)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'payload must be an object');
-              }
-              const { week, dayInWeek, startTime } = payload;
-              const hasWeek = week !== undefined && week !== null;
-              const hasDay = dayInWeek !== undefined && dayInWeek !== null;
-              if (hasWeek !== hasDay || (hasWeek && (!Number.isFinite(week) || !Number.isFinite(dayInWeek)))) {
-                return createError(
-                  rawMessage,
-                  ERROR_CODES.INVALID_ENVELOPE,
-                  'week and dayInWeek must appear together as finite numbers'
-                );
-              }
-              if (startTime !== undefined && startTime !== null && !Number.isFinite(startTime)) {
-                return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, 'startTime must be a finite number');
-              }
+            const invalid = validateSelection(rawMessage.payload, true);
+            if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
+            const { compact, clean } = stripAccept(rawMessage.payload);
+            if (compact) {
+              const result = await compactFallback(workoutService, await workoutService.startWorkout(clean || {}, { compact: true }), true, null);
+              return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, result);
             }
-            const result = await workoutService.startWorkout(payload || {});
-            return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, result);
+            const result = await workoutService.startWorkout(rawMessage.payload || {});
+            const slimmed = result && result.workout ? { ...result, workout: projectWorkout(result.workout, 2) } : result;
+            return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, slimmed);
           } catch (err) {
             return apiFailure(rawMessage, err);
           }
@@ -181,8 +238,9 @@ export function createSideRouter({ programService = null, workoutService = null,
             try {
               diagnosticsEnabled = normalizeWorkoutDiagnosticsEnabled(diagnosticsStorage?.getItem(WORKOUT_DIAGNOSTICS_ENABLED_KEY));
             } catch {}
-            if (diagnosticsEnabled && rawMessage.payload?.diagnostics && diagnosticsStorage) {
-              createWorkoutDiagnostics(diagnosticsStorage).replace(rawMessage.payload.diagnostics);
+            if (rawMessage.payload?.diagnostics && diagnosticsStorage) {
+              if (diagnosticsEnabled) createWorkoutDiagnostics(diagnosticsStorage).replace(rawMessage.payload.diagnostics);
+              else storeWatchHealth(diagnosticsStorage, rawMessage.payload.diagnostics);
             }
             const result = await workoutService.getSettings();
             return createReply(rawMessage, MESSAGE_TYPES.SETTINGS_DATA, {

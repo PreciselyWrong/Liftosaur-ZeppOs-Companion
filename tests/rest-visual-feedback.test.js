@@ -1,4 +1,5 @@
 import { createWorkoutDiagnostics, WORKOUT_DIAGNOSTIC_CODES } from '../shared/workout-diagnostics.js';
+import { readWatchOptions } from '../shared/watch-options.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -158,6 +159,15 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     restHaloWidgets: [],
     restPulseAnimHandles: [],
     restPulseAttempted: false,
+    memoryGovernor: {
+      sample: () => 'GREEN',
+      allowsDecorativeHalos: () => true,
+      allowsImageDecode: () => true,
+      allowsPolling: () => true,
+      showsLowMemoryChip: () => false,
+    },
+    lastClockCheckSec: null,
+    lastPollTickAt: 0,
     widgetPlan: null,
     widgetSpecs: new Map(),
     plannedBuild: false,
@@ -166,7 +176,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     THEME,
     W: 480,
     H: 480,
-    LAYOUT: { isFitted: false },
+    LAYOUT: { isFitted: false, fit: (props) => props },
     px: (v) => v,
     font: (role) => watchLayout.TYPOGRAPHY[role] || 20,
     formatSeconds: (sec) => {
@@ -178,6 +188,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     },
     formatActiveSetProgress: () => 'SET 1/3',
     formatLoadoutLabel: () => '60 KG',
+    plateLabelForSet: () => '60 KG',
     formatEditableSetValue: (val) => String(val),
     truncate: (t) => t,
     formatMarqueeText: (t) => t,
@@ -205,6 +216,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     normalizeWorkoutDisplaySettings,
     weightStepperDisplay,
     accountSettings: {},
+    watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     openNotes: () => {},
     openExerciseInfo: () => {},
     renderExerciseInfo: () => {},
@@ -391,7 +403,7 @@ for (const [name, source, isCompanion] of [
     assert.equal(liveWidgets.actionButton.props.normal_color, liveWidgets.restBezel.props.color);
     const animStarts = () => setPropertyCalls.filter(call => call.prop === env.prop.ANIM).length;
     const initialStarts = animStarts();
-    assert.equal(initialStarts, REST_HALO_CONFIG.LAYER_COUNT);
+    assert.equal(initialStarts, isCompanion ? REST_HALO_CONFIG.LAYER_COUNT : 0);
     const nativeCalls = setPropertyCalls.length;
     api.tick();
     api.tick();
@@ -418,7 +430,7 @@ for (const [name, source, isCompanion] of [
     assert.equal(liveWidgets.actionButton.props.normal_color, THEME.primary);
     assert.deepEqual(colors(), Array(4).fill(THEME.primaryLight));
     assert.equal(liveWidgets.actionButton.props.normal_color, liveWidgets.restBezel.props.color);
-    assert.equal(animStarts(), initialStarts * 2, 'Resume starts one cycle per layer');
+    assert.equal(animStarts(), isCompanion ? initialStarts * 2 : 0, isCompanion ? 'Resume starts one cycle per layer' : 'Workout halos stay static on resume');
     view.rest.isOvertime = true;
     view.rest.remaining = -1;
     api.tick();
@@ -630,7 +642,7 @@ for (const [name, source] of [['Companion', companionSource], ['Workout', extens
         recordingLabel: () => 'Synced', isTearingDown: false, hasBuilt: true,
         isPaused: false, isDispatchingClick: false, isNotesModalOpen: false,
         preparationImageUrl: null, WORKOUT_DIAGNOSTIC_CODES: {},
-        workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {},
+        workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {}, cancelStepperSave() {}, flushStepperSave() {},
         updateSyncWarning() {}, clearWidgets() {}, hideModalControls() {},
         renderDemoBadge() {}, redraw() {}, canOpenSyncDetails: () => false, canPlanScreen: () => false,
       });
@@ -692,7 +704,7 @@ for (const [name, source] of [['Companion', companionSource], ['Workout', extens
       recordingLabel: () => 'On watch', isTearingDown: false, hasBuilt: true,
       isPaused: false, isDispatchingClick: false, isNotesModalOpen: false,
       preparationImageUrl: null, WORKOUT_DIAGNOSTIC_CODES: {},
-      workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {},
+      workoutDiagnostics: createWorkoutDiagnostics(), cancelScheduledRender() {}, cancelStepperSave() {}, flushStepperSave() {},
       updateSyncWarning() {}, clearWidgets() {}, hideModalControls() {},
       renderDemoBadge() {}, redraw() {}, canOpenSyncDetails: () => true, canPlanScreen: () => false,
       openSyncDetailsModal: openDetails,

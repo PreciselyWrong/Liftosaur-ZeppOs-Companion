@@ -139,8 +139,7 @@ function createClock(start) {
   };
 }
 
-function memoryStorage() {
-  const values = new Map();
+function memoryStorage(values = new Map()) {
   return class LocalStorage {
     getItem(key, fallback = undefined) { return values.has(key) ? values.get(key) : fallback; }
     setItem(key, value) { values.set(key, value); }
@@ -153,7 +152,7 @@ function memoryStorage() {
  * Boots `product` against `link` (a phone link from `createPhoneLink`). The page is built and its
  * launch requests are answered by the time this resolves when the link answers automatically.
  */
-export async function loadWatchPage(product, { link, start = 1_700_000_000_000, width = 466, height = 466, rebuildAlways = false, fs = null } = {}) {
+export async function loadWatchPage(product, { link, start = 1_700_000_000_000, width = 466, height = 466, rebuildAlways = false, fs = null, log = null, app = null, storage = null } = {}) {
   const code = await bundle(product);
   const clock = createClock(start);
   // Full rebuilds and phone requests in the order they happened.
@@ -177,8 +176,8 @@ export async function loadWatchPage(product, { link, start = 1_700_000_000_000, 
       HeartRate: class { getCurrent() { return 0; } onCurrentChange() {} offCurrentChange() {} },
       VIBRATOR_SCENE_STRONG_REMINDER: 1, VIBRATOR_SCENE_SHORT_LIGHT: 2, VIBRATOR_SCENE_DURATION: 3,
     },
-    '@zos/storage': { LocalStorage: memoryStorage() },
-    '@zos/app': { getPackageInfo: () => ({}), getPerformance: () => ({}) },
+    '@zos/storage': { LocalStorage: memoryStorage(storage || new Map()) },
+    '@zos/app': app || { getPackageInfo: () => ({}), getPerformance: () => ({}) },
     '@zos/settings': { getSystemInfo: () => ({}) },
     '@zos/app-access': { getSportData: () => {} },
     '@zos/display': {
@@ -198,7 +197,7 @@ export async function loadWatchPage(product, { link, start = 1_700_000_000_000, 
   let definition = null;
   const context = {
     __zepp: zepp,
-    console: { log() {}, warn() {}, error() {}, info() {} },
+    console: { log: typeof log === 'function' ? log : () => {}, warn() {}, error() {}, info() {} },
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval,
     Date: clock.Date,

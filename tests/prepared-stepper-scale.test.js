@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TYPOGRAPHY, stepperRowLayout } from '../shared/watch-layout.js';
+import { TYPOGRAPHY, stepperRowLayout, fitStepperValueSize } from '../shared/watch-layout.js';
 
 for (const product of ['page', 'data-widget']) {
   test(`${product} scales stepper glyph boxes exactly once`, () => {
@@ -13,7 +13,7 @@ for (const product of ['page', 'data-widget']) {
         const widgets = [];
         const px = value => Math.round(value * scale);
         const env = {
-          stepperRowLayout, px, font: role => px(TYPOGRAPHY[role]),
+          stepperRowLayout, fitStepperValueSize, px, font: role => px(TYPOGRAPHY[role]),
           THEME: { textPrimary: 1, textSecondary: 2, card: 3, cardActive: 4 },
           widget: { BUTTON: 'button', TEXT: 'text' },
           align: { CENTER_H: 1, CENTER_V: 2 }, text_style: { NONE: 0 },

@@ -15,10 +15,20 @@ import { createWorkoutDetailsLoader } from './workout-details.js';
 import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
+import { watchOptionsReply } from '../shared/watch-options.js';
 import { parseWeightString, resolveEquipmentId } from '../shared/weight-rounding.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
+import { workoutSignature } from '../shared/protocol.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
+import { encodeCompactPlan } from '../shared/compact-plan.js';
 
 const LOADED_TYPES = ['plates', 'fixed'];
+const PRE_START_EQUIPMENT_TTL_MS = 120000;
+
+function entrySequenceKey(workout) {
+  if (!Array.isArray(workout?.entries)) return null;
+  return JSON.stringify(workout.entries.map((e) => [e?.entryId ?? null, e?.exerciseId ?? null]));
+}
 
 function round5(value) {
   return Math.round(value * 100000) / 100000;
@@ -101,84 +111,364 @@ export function attachGymEquipment(workout, { currentGymId = null, equipment = [
 
 /**
  * Reads the account's equipment once per running workout: a new start time
- * reads it again, every other reply reuses it. A failure is kept for that
- * workout too, so a missing endpoint never turns into a request per poll.
+ * reads it again, every other reply reuses it. Failed or incomplete lookups
+ * are never cached so the next full reply retries, and pre-start lookups
+ * expire quickly so equipment read long before start is refetched.
  */
-function createGymEquipmentLoader({ client, timeoutMs = 3000, setTimer, clearTimer }) {
-  let loadedFor;
-  let pending = null;
+function createGymEquipmentLoader({ client, loadExercises = null, now = Date.now, timeoutMs = 3000, setTimer, clearTimer }) {
+  let cached = null;
+  let inFlight = null;
+  let gen = 0;
 
-  async function fetchSource() {
+  async function fetchSource(startTime) {
     if (typeof client?.listGyms !== 'function' || typeof client.listEquipment !== 'function') return null;
     const { currentGymId } = await client.listGyms();
     if (!currentGymId) return null;
+    const hasExerciseDataEndpoint = typeof client.listExerciseData === 'function';
+    let exerciseDataFailed = false;
     const [equipment, exerciseData] = await Promise.all([
       client.listEquipment(currentGymId),
-      typeof client.listExerciseData === 'function' ? client.listExerciseData() : [],
+      hasExerciseDataEndpoint
+        ? (loadExercises ? loadExercises(startTime) : client.listExerciseData()).catch(() => {
+            exerciseDataFailed = true;
+            return [];
+          })
+        : [],
     ]);
-    return {
+    const list = Array.isArray(equipment) ? equipment : [];
+    const source = {
       currentGymId,
-      equipment: Array.isArray(equipment) ? equipment : [],
+      equipment: list,
       exerciseData: Array.isArray(exerciseData) ? exerciseData : [],
     };
+    return { source, cacheable: list.length > 0 && !exerciseDataFailed };
   }
 
-  return async (result) => {
+  const attach = async (result) => {
     const workout = result?.workout;
     if (!Array.isArray(workout?.entries) || !workout.entries.some(entryLoading)) return result;
-    const startTime = workout.startTime ?? null;
-    if (!pending || (startTime !== null && startTime !== loadedFor)) {
-      loadedFor = startTime;
-      pending = withRequestTimeout(Promise.resolve().then(fetchSource), { timeoutMs, setTimer, clearTimer })
-        .catch(() => null);
+    const startTime = Number.isFinite(workout.startTime) ? workout.startTime : null;
+
+    if (cached) {
+      if (startTime !== null) {
+        if (cached.loadedFor === startTime) {
+          return { ...result, workout: attachGymEquipment(workout, cached.source) };
+        }
+        if (cached.loadedFor === null && now() < cached.expiresAt) {
+          cached.loadedFor = startTime;
+          cached.expiresAt = Infinity;
+          return { ...result, workout: attachGymEquipment(workout, cached.source) };
+        }
+      } else if (cached.loadedFor === null && now() < cached.expiresAt) {
+        return { ...result, workout: attachGymEquipment(workout, cached.source) };
+      }
     }
-    const source = await pending;
-    return source ? { ...result, workout: attachGymEquipment(workout, source) } : result;
+
+    let entry = inFlight && inFlight.startTime === startTime ? inFlight : null;
+    if (!entry) {
+      const reqGen = ++gen;
+      const promise = withRequestTimeout(Promise.resolve().then(() => fetchSource(startTime)), { timeoutMs, setTimer, clearTimer })
+        .catch(() => null);
+      entry = { startTime, gen: reqGen, promise };
+      inFlight = entry;
+    }
+
+    const outcome = await entry.promise;
+    if (inFlight === entry) inFlight = null;
+    if (outcome && outcome.cacheable && entry.gen === gen) {
+      cached = {
+        source: outcome.source,
+        loadedFor: startTime,
+        expiresAt: startTime === null ? now() + PRE_START_EQUIPMENT_TTL_MS : Infinity,
+      };
+    }
+    return outcome?.source ? { ...result, workout: attachGymEquipment(workout, outcome.source) } : result;
   };
+  attach.invalidate = () => {
+    gen += 1;
+    cached = null;
+    inFlight = null;
+  };
+  return attach;
 }
 
-export function createWorkoutService({ client, catalogService, getLocalSettings = null } = {}) {
-  const enrichDetails = createWorkoutDetailsLoader({ client });
-  const attachEquipment = createGymEquipmentLoader({ client });
+function pick(src, keys, test, out = {}) {
+  for (const k of keys.split(' ')) {
+    const v = src[k];
+    if (test ? test(v) : v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+const notNull = (v) => v != null;
+const isPosArr = (v) => Array.isArray(v) && v.length > 0;
+
+function projectSet(s, isWarmup, mode, keepLoading) {
+  if (!s) return {};
+  if (mode === 2) {
+    const o = { setId: s.setId != null ? s.setId : null };
+    if (s.index !== undefined) o.index = s.index;
+    return o;
+  }
+  const o = pick(s, 'setId index');
+  if (s.isWarmup !== undefined && Boolean(s.isWarmup) !== isWarmup) o.isWarmup = Boolean(s.isWarmup);
+  pick(s, 'reps minReps', Number.isFinite, o);
+  pick(s, 'weight setTimer rpe', notNull, o);
+  if (Number.isFinite(s.timer)) o.timer = s.timer;
+  else if (Number.isFinite(s.restSeconds)) o.restSeconds = s.restSeconds;
+  for (const k of 'isAmrap logRpe askWeight isUnilateral'.split(' ')) if (s[k]) o[k] = true;
+  if (isPosArr(s.plates)) o.plates = s.plates;
+  // The watch only reads set.loading to infer plate equipment when gymEquipment is absent.
+  const l = s.loading;
+  if (keepLoading && l && l.exact === true && l.instruction && l.instruction.type === 'plates') o.loading = l;
+  if (s.completed != null) o.completed = pick(s.completed, 'reps repsLeft weight rpe setTimer setTimerLeft userVars');
+  return o;
+}
+
+/**
+ * Strips raw API fields the watch never reads and omits default falsy/null set flags.
+ * mode: 0 = full initial load, 1 = same-workout refresh (omits preserved metadata), 2 = START_WORKOUT IDs only.
+ */
+export function projectWorkout(w, mode = 0) {
+  if (!w || !Array.isArray(w.entries)) return w;
+  const o = mode === 2
+    ? pick(w, 'startTime programId')
+    : pick(w, 'programId programName dayName startTime');
+  if (w.dayData) o.dayData = { week: w.dayData.week, dayInWeek: w.dayData.dayInWeek };
+  if (!mode && w.gymEquipment !== undefined) o.gymEquipment = w.gymEquipment;
+  o.entries = w.entries.map((e) => {
+    if (!e) return mode === 2 ? { entryId: null, warmupSets: [], sets: [] } : {};
+    const p = mode === 2
+      ? pick(e, 'exerciseId imageUrl', null, { entryId: e.entryId != null ? e.entryId : null })
+      : pick(e, 'entryId exerciseId name equipment');
+    if (e.superset != null) p.superset = e.superset;
+    if (mode !== 2) {
+      if (e.hasUpdateScript) p.hasUpdateScript = true;
+      if (isPosArr(e.promptedVars)) p.promptedVars = e.promptedVars;
+      if (mode === 1) {
+        if (typeof e.notes === 'string') p.notes = e.notes;
+        else if (e.notes === null) p.notes = '';
+      } else {
+        pick(e, 'gymEquipment imageUrl', null, p);
+        pick(e, 'description exerciseNotes historyNotes', notNull, p);
+        if (e.notes != null && (typeof e.notes !== 'string' || typeof e.exerciseNotes !== 'string' || e.notes.trim() !== e.exerciseNotes.trim())) p.notes = e.notes;
+      }
+    }
+    const keep = !mode && e.gymEquipment === undefined;
+    p.warmupSets = (e.warmupSets || []).map((s) => projectSet(s, true, mode, keep));
+    p.sets = (e.sets || []).map((s) => projectSet(s, false, mode, keep));
+    return p;
+  });
+  return o;
+}
+
+const REMOTE_SETTINGS_TTL_MS = 600000;
+const MAX_SENT_REVISIONS = 8;
+
+export function createWorkoutService({ client, catalogService, getLocalSettings = null, now = Date.now } = {}) {
+  const enrichDetails = createWorkoutDetailsLoader({ client, now });
+  const attachEquipment = createGymEquipmentLoader({ client, loadExercises: enrichDetails.loadExercises, now });
+  let remoteSettings = null, remoteSettingsExp = -Infinity, remoteSettingsReq = null, settingsGen = 0;
+  let lastFullNextSeq = null;
+  let lastFull = null;
+  let lastCompactNext = null;
+  // What each compact plan sent held: the watch names the revision it applied, and only a revision
+  // that matches the entries and details of the plan now being sent proves it can do without them.
+  const sentRevisions = new Map();
+
+  function clearRemoteSettings() {
+    settingsGen += 1;
+    remoteSettings = null;
+    remoteSettingsExp = -Infinity;
+    remoteSettingsReq = null;
+  }
+
+  function clearCaches() {
+    enrichDetails.invalidate();
+    attachEquipment.invalidate();
+    clearRemoteSettings();
+    lastFullNextSeq = null;
+    lastFull = null;
+    lastCompactNext = null;
+    sentRevisions.clear();
+  }
+
+  function rememberRevision(rev, startTime, seq, detailsHash) {
+    if (!Number.isFinite(startTime) || seq === null) return;
+    sentRevisions.delete(rev);
+    sentRevisions.set(rev, { startTime, seq, detailsHash });
+    if (sentRevisions.size > MAX_SENT_REVISIONS) sentRevisions.delete(sentRevisions.keys().next().value);
+  }
+
+  // The account unit wins over the unit of the first weighted set, as when the watch mapped raw workouts.
+  async function accountUnits() {
+    try {
+      const settings = await loadRemoteSettings();
+      return settings && settings.units ? settings.units : null;
+    } catch {
+      // The plan then takes the unit of its own sets; the watch gets its settings with its own request.
+      return null;
+    }
+  }
+
+  async function buildCompact(workout, isCurrent) {
+    const plan = encodeCompactPlan(workoutToDayPlan(workout, { isCurrent, units: await accountUnits() }));
+    const rev = workoutSignature(plan);
+    const detailsHash = workoutSignature(plan.d || null);
+    plan.rev = rev;
+    return { plan, rev, detailsHash };
+  }
+
+  function loadRemoteSettings() {
+    if (remoteSettings && now() < remoteSettingsExp) return Promise.resolve(remoteSettings);
+    if (remoteSettingsReq) return remoteSettingsReq;
+    const reqGen = settingsGen;
+    const req = Promise.resolve().then(() => client.getSettings()).then((res) => {
+      if (reqGen === settingsGen) {
+        remoteSettings = res;
+        remoteSettingsExp = now() + REMOTE_SETTINGS_TTL_MS;
+      }
+      return res;
+    }).finally(() => {
+      if (remoteSettingsReq === req) remoteSettingsReq = null;
+    });
+    remoteSettingsReq = req;
+    return req;
+  }
+
+  const withProjection = (res, mode) => (res && res.workout ? { ...res, workout: projectWorkout(res.workout, mode) } : res);
+
   return {
-    get mode() {
-      return catalogService?.mode || 'CLOUD';
+    get mode() { return (catalogService && catalogService.mode) || 'CLOUD'; },
+    listPrograms: () => catalogService.listPrograms(),
+    getProgramOutline: (programId) => catalogService.getProgramOutline(programId),
+    async getNextWorkout(selection, options) {
+      const full = await attachEquipment(await enrichDetails(await client.getNextWorkout(selection)));
+      const w = full?.workout;
+      const seq = w ? entrySequenceKey(w) : null;
+      if (options?.compact) {
+        if (!w) {
+          lastCompactNext = null;
+          return { plan: null };
+        }
+        const { plan, detailsHash } = await buildCompact(w, false);
+        lastCompactNext = seq !== null ? { seq, detailsHash } : null;
+        return { plan };
+      }
+      lastFullNextSeq = seq;
+      return withProjection(full, 0);
     },
-
-    async listPrograms() {
-      return catalogService.listPrograms();
+    async getCurrentWorkout(options) {
+      const raw = await client.getCurrentWorkout();
+      const w = raw && raw.workout;
+      const seq = entrySequenceKey(w);
+      if (options?.compact) {
+        if (!w) return { plan: null };
+        const full = await attachEquipment(await enrichDetails(raw));
+        const fw = full.workout;
+        const fullSeq = entrySequenceKey(fw);
+        const { plan, rev, detailsHash } = await buildCompact(fw, true);
+        if (options.includeSignature && typeof options.signature === 'string' && options.signature === rev) {
+          return { unchanged: true };
+        }
+        const applied = sentRevisions.get(options.signature);
+        const canOmitDetails = Boolean(
+          Number.isFinite(options.knownStartTime)
+          && fw.startTime === options.knownStartTime
+          && fullSeq !== null
+          && applied
+          && applied.startTime === fw.startTime
+          && applied.seq === fullSeq
+          && applied.detailsHash === detailsHash
+        );
+        rememberRevision(rev, fw.startTime, fullSeq, detailsHash);
+        if (canOmitDetails) delete plan.d;
+        return { plan };
+      }
+      const canSlim = Boolean(
+        options
+        && Number.isFinite(options.knownStartTime)
+        && w
+        && w.startTime === options.knownStartTime
+        && seq !== null
+        && lastFull
+        && lastFull.startTime === w.startTime
+        && lastFull.seq === seq
+      );
+      const includeSignature = Boolean(options?.includeSignature && w && seq !== null && Number.isFinite(w.startTime));
+      if (canSlim) {
+        const slim = projectWorkout(w, 1);
+        if (includeSignature) {
+          const signature = workoutSignature(slim);
+          if (typeof options.signature === 'string' && options.signature === signature) {
+            return { unchanged: true };
+          }
+          return { ...raw, workout: slim, signature };
+        }
+        return { ...raw, workout: slim };
+      }
+      const signature = includeSignature ? workoutSignature(projectWorkout(w, 1)) : null;
+      const full = await attachEquipment(await enrichDetails(raw));
+      if (full?.workout && Number.isFinite(full.workout.startTime)) {
+        const fullSeq = entrySequenceKey(full.workout);
+        if (fullSeq !== null) lastFull = { startTime: full.workout.startTime, seq: fullSeq };
+      }
+      const projected = withProjection(full, 0);
+      return signature !== null ? { ...projected, signature } : projected;
     },
-
-    async getProgramOutline(programId) {
-      return catalogService.getProgramOutline(programId);
+    async startWorkout(payload, options) {
+      clearRemoteSettings();
+      const raw = await client.startRunningWorkout(payload);
+      if (options?.compact) {
+        const w = raw && raw.workout;
+        if (!w) {
+          lastCompactNext = null;
+          return { plan: null };
+        }
+        enrichDetails.pinWorkout(w.startTime);
+        const full = await attachEquipment(await enrichDetails(raw));
+        const fw = full.workout;
+        const seq = entrySequenceKey(fw);
+        const { plan, rev, detailsHash } = await buildCompact(fw, true);
+        const sameAsNext = Boolean(
+          Number.isFinite(fw.startTime)
+          && seq !== null
+          && lastCompactNext
+          && lastCompactNext.seq === seq
+          && lastCompactNext.detailsHash === detailsHash
+        );
+        lastCompactNext = null;
+        rememberRevision(rev, fw.startTime, seq, detailsHash);
+        if (sameAsNext) delete plan.d;
+        return { plan };
+      }
+      const res = await attachEquipment(raw);
+      const w = res && res.workout;
+      if (w) {
+        enrichDetails.pinWorkout(w.startTime);
+        const seq = entrySequenceKey(w);
+        if (Number.isFinite(w.startTime) && seq !== null && seq === lastFullNextSeq) {
+          lastFull = { startTime: w.startTime, seq };
+        } else {
+          lastFull = null;
+        }
+        lastFullNextSeq = null;
+      }
+      return res;
     },
-
-    async getNextWorkout(selection) {
-      return attachEquipment(await enrichDetails(await client.getNextWorkout(selection)));
-    },
-
-    async getCurrentWorkout() {
-      return attachEquipment(await enrichDetails(await client.getCurrentWorkout()));
-    },
-
-    async startWorkout(payload) {
-      return attachEquipment(await client.startRunningWorkout(payload));
-    },
-
-    async syncWorkoutSets(sets) {
-      return client.logWorkoutSets(sets);
-    },
-
+    syncWorkoutSets: (sets) => client.logWorkoutSets(sets),
     async finishWorkout(payload) {
-      return client.finishRunningWorkout(payload);
+      const res = await client.finishRunningWorkout(payload);
+      clearCaches();
+      return res;
     },
-
     async discardWorkout(startTime) {
-      return client.discardCurrentWorkout(startTime);
+      const res = await client.discardCurrentWorkout(startTime);
+      clearCaches();
+      return res;
     },
-
     async getSettings() {
-      const remote = await client.getSettings();
+      const remote = await loadRemoteSettings();
       const local = typeof getLocalSettings === 'function' ? getLocalSettings() : null;
       return {
         ...remote,
@@ -186,6 +476,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
         getReadySeconds: normalizeGetReadySeconds(local?.getReadySeconds),
         exerciseImages: normalizeExerciseImages(local?.exerciseImages),
         ...normalizeWorkoutDisplaySettings(local),
+        ...watchOptionsReply(local),
       };
     },
   };

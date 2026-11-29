@@ -224,6 +224,7 @@ for (const product of ['companion', 'workout']) {
       isNotesModalOpen: true, isSyncDetailsOpen: false, isWorkoutTimerControlsOpen: false, isEditLastSetOpen: false,
       isOverviewOpen: false, accountSettings: { exerciseImages: true },
       normalizeExerciseImages: value => value === true,
+      createMemoryProbe: () => ({ probe() {} }), sessionStore: { save() {} },
     };
     vm.runInNewContext(`${source.slice(start, end)}; this.recorder = workoutDiagnostics;`, env);
     env.recorder.record('BOOT');

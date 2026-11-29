@@ -1,7 +1,7 @@
 import { recordingLabel, recordingDetails } from '../../shared/recording-status.js';
 import { syncConflictMessage } from '../../shared/sync-conflict-text.js';
 import { timedSetPresentation, timedSetIdentity } from '../../shared/timed-set-ui.js';
-import { ACTIVE_SET_ACTION_LAYOUT, ACTIVE_SET_IMAGE_TILE, activeSetHeaderLayout, PREPARED_TOP_BAR_LAYOUT, WORKOUT_PROGRESS_LAYOUT, TIMED_SET_LAYOUT, WORKOUT_TIMER_MODAL_LAYOUT, SET_CORRECTION_LAYOUT, stepperRowLayout } from '../../shared/watch-layout.js';
+import { ACTIVE_SET_ACTION_LAYOUT, ACTIVE_SET_IMAGE_TILE, activeSetHeaderLayout, PREPARED_TOP_BAR_LAYOUT, WORKOUT_PROGRESS_LAYOUT, TIMED_SET_LAYOUT, WORKOUT_TIMER_MODAL_LAYOUT, SET_CORRECTION_LAYOUT, stepperRowLayout, fitStepperValueSize } from '../../shared/watch-layout.js';
 import { normalizeGetReadySeconds } from '../../shared/timed-settings.js';
 import { exerciseInfoPages } from '../../shared/exercise-info-pages.js';
 import { INFO_NAV, INFO_TEXT_LAYOUT } from '../../shared/exercise-info-layout.js';
@@ -85,7 +85,7 @@ import {
   LIST_PAGE_SIZE,
   OVERVIEW_PAGE_SIZE,
   EXTENSION_CLOCK_LAYOUT,
-  activeSetLayout,
+  extensionActiveSetLayout,
   readyExercisePage,
   formatWorkoutPosition,
   formatMarqueeText,
@@ -3069,7 +3069,7 @@ function renderActiveSetScreen(view) {
   const totalSets = isResting && pending ? pending.totalSets : view.totalSets;
   const loadingEquipment = isResting && pending ? pending.loadingEquipment : view.loadingEquipment;
   const canSkipWarmup = Boolean(set?.isWarmup && (!view.timedSet || view.timedSet.phase === 'READY'));
-  const controls = activeSetLayout(set);
+  const controls = extensionActiveSetLayout(set);
   // A set under way never asks the phone for an image: the BLE transfer would overlap the set sync.
   if (isResting && pending) exerciseImages?.prefetch(pending.exerciseImageUrl);
 
@@ -3253,9 +3253,10 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   const row = stepperRowLayout(height, Boolean(label));
   const valueHeight = px(row.valueHeight);
   const labelHeight = px(row.labelHeight);
+  const valueSize = px(fitStepperValueSize(value, row.valueWidth));
 
   addWidget(widget.BUTTON, {
-    x: px(74),
+    x: px(row.minusX),
     y,
     w: buttonSize,
     h: buttonSize,
@@ -3269,12 +3270,12 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   addLiveLabel(`${key}-value`, {
-    x: px(142),
+    x: px(row.valueX),
     y,
-    w: px(196),
+    w: px(row.valueWidth),
     h: valueHeight,
     color: valueColor,
-    text_size: font('value'),
+    text_size: valueSize,
     align_h: align.CENTER_H,
     align_v: align.CENTER_V,
     text_style: text_style.NONE,
@@ -3282,9 +3283,9 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   if (label) addLiveLabel(`${key}-label`, {
-    x: px(142),
+    x: px(row.valueX),
     y: y + valueHeight,
-    w: px(196),
+    w: px(row.valueWidth),
     h: labelHeight,
     color: THEME.textSecondary,
     text_size: font('micro'),
@@ -3295,7 +3296,7 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 
   addWidget(widget.BUTTON, {
-    x: px(406) - buttonSize,
+    x: px(row.plusX),
     y,
     w: buttonSize,
     h: buttonSize,

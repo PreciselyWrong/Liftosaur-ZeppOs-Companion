@@ -29,6 +29,7 @@ for (const product of ['page', 'data-widget']) {
 
     const controller = {
       view: () => ({ state: 'REST' }),
+      state() { return this.view().state; },
       sync: () => ({ mode: 'DIRECT', startConfirmed: true, acknowledgedSetCount: 1 }),
       getWorkoutSetWrites: () => [{ setId: 's1', reps: 5, weight: 80 }],
       getPendingSetCount: () => 0,
@@ -83,8 +84,8 @@ for (const product of ['page', 'data-widget']) {
       px: (val) => val,
       font: () => 20,
       formatMarqueeText: (txt) => txt,
-      stepperRowLayout: () => ({ valueHeight: 40, labelHeight: 20 }),
-      recordingDetails,
+      stepperRowLayout: () => ({ valueHeight: 40, labelHeight: 20 }), fitStepperValueSize: () => 20,
+      recordingDetails, PHONE_UPDATE_REQUIRED_CODE: 'PHONE_UPDATE_REQUIRED', PHONE_UPDATE_REQUIRED_MESSAGE: 'Update Lifto on phone',
       addWidget: (type, props) => {
         const item = { type, props };
         createdWidgets.push(item);

@@ -60,7 +60,7 @@ test('late set synchronization preserves the next active side and its partial du
   }] };
   let clock = 1000;
   let resolveSync;
-  const controller = createWorkoutController({ now: () => clock, request: async (type, payload) => {
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock, request: async (type, payload) => {
     assert.equal(type, 'SYNC_WORKOUT_SETS');
     remote.entries[0].sets[0].completed = payload.sets[0].completed;
     return new Promise(resolve => { resolveSync = resolve; });

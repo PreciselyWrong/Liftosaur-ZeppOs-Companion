@@ -273,7 +273,7 @@ function companionFunction(name) {
  * the page reads from a reply lands in the returned `page` state.
  */
 export function createCompanionPage(link, { now = () => 1_000_000 } = {}) {
-  const workoutController = createWorkoutController({ request: link.request, now });
+  const workoutController = createWorkoutController({ mapWorkout: workoutToDayPlan, request: link.request, now });
   const page = {
     MESSAGE_TYPES, workoutToDayPlan, suggestedProgramIndex, launchPlanFor, defaultDirectSync,
     workoutController, session: workoutController,

@@ -81,6 +81,9 @@ test('generates a complete Workout Extension project in target directory', () =>
     );
 
     assert.ok(fs.existsSync(path.join(tempDir, 'setting', 'index.js')), 'setting/index.js must exist');
+    const generatedSettings = fs.readFileSync(path.join(tempDir, 'setting', 'index.js'), 'utf8');
+    assert.ok(generatedSettings.includes('const SHOWS_WATCH_OPTIONS = true;'), 'the Workout settings page shows the watch options');
+    assert.ok(!generatedSettings.includes('const SHOWS_WATCH_OPTIONS = false;'));
 
     assert.ok(
       fs.existsSync(path.join(tempDir, 'shared', 'workout-extension-metrics.js')),

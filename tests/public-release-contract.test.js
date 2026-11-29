@@ -22,7 +22,7 @@ test('local agent instructions cannot enter a published Git tree', () => {
   }
 });
 
-test('release surfaces agree on version 0.5.15 and code 51', () => {
+test('release surfaces agree on version 0.5.16 and code 52', () => {
   const manifest = JSON.parse(read('package.json'));
   const app = JSON.parse(read('app.json'));
   const publicDocs = [
@@ -33,10 +33,10 @@ test('release surfaces agree on version 0.5.15 and code 51', () => {
     read('docs/workout-extension-hardware-test-plan.md'),
   ];
 
-  assert.equal(manifest.version, '0.5.15');
+  assert.equal(manifest.version, '0.5.16');
   assert.equal(app.app.version.name, manifest.version);
-  assert.equal(app.app.version.code, 51);
-  for (const document of publicDocs) assert.match(document, /0\.5\.15/);
+  assert.equal(app.app.version.code, 52);
+  for (const document of publicDocs) assert.match(document, /0\.5\.16/);
 });
 
 test('runtime logs contain no workout names or completed-set counts', () => {
@@ -76,6 +76,12 @@ test('gitleaks exemptions cover only reviewed historical test fixtures', () => {
     'c9aff143a955a418b8c294e24f28bc82d62c07f9:tests/liftosaur-workout-api-client.test.js:generic-api-key:258',
     'c9aff143a955a418b8c294e24f28bc82d62c07f9:tests/liftosaur-workout-api-client.test.js:generic-api-key:286',
     '403f77a43c3fbaa7dbec2f36b5ded381eb2c851b:tests/side-abuse.test.js:generic-api-key:11',
+    // The same fixtures under the commit ids they got when the history was rewritten on 2026-11-28.
+    '64dad671d95e32b0976cc7cfcecb559a05e2f5ca:tests/side-abuse.test.js:generic-api-key:11',
+    'b35eb2c3a5d8db12d0beacf2de6777b925668721:tests/liftosaur-workout-api-client.test.js:generic-api-key:30',
+    'b35eb2c3a5d8db12d0beacf2de6777b925668721:tests/liftosaur-workout-api-client.test.js:generic-api-key:252',
+    'b35eb2c3a5d8db12d0beacf2de6777b925668721:tests/liftosaur-workout-api-client.test.js:generic-api-key:258',
+    'b35eb2c3a5d8db12d0beacf2de6777b925668721:tests/liftosaur-workout-api-client.test.js:generic-api-key:286',
   ]);
 });
 

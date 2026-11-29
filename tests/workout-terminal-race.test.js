@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createWorkoutController } from '../shared/workout-controller.js';
 import { createMemoryStorageAdapter, createSessionStore } from '../shared/session-storage.js';
 import { MESSAGE_TYPES } from '../shared/protocol.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 
 const plan = {
   source: 'WORKOUT_API', programId: 'program', dayName: 'Day', week: 1,
@@ -23,7 +24,7 @@ function fixture(delayedType) {
   const requested = deferred();
   const calls = [];
   const store = createSessionStore(createMemoryStorageAdapter());
-  const controller = createWorkoutController({ store, now: () => 1000,
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000,
     request: (type, payload) => {
       calls.push({ type, payload });
       if (type === delayedType) { requested.resolve(); return pending.promise; }

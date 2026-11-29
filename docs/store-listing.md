@@ -11,7 +11,7 @@ installation with no API key does by default.
 | App ID | 1123411 |
 | App name | Lifto Companion |
 | Vendor | PreciselyWrong |
-| Version | 0.5.15, code 51 |
+| Version | 0.5.16, code 52 |
 | Category | Health and fitness |
 | Privacy policy URL | published `docs/privacy-policy.md` (raw or Pages URL of the public repository) |
 | Support | issue tracker of the public repository |
@@ -63,7 +63,7 @@ Screenshots to capture:
 1. Home screen / scheduled next workout preview
 2. Program and week/day selection
 3. Active set screen with prescription, plates, and heart rate
-4. Rest timer countdown with overtime
+4. Rest view: next set prepared, countdown ring and overtime
 5. Session summary and completion
 
 ## Notes for the reviewer

@@ -1,145 +1,36 @@
 import { ERROR_CODES, MESSAGE_TYPES } from './protocol.js';
 import { EXERCISE_IMAGE_FAILURES } from './exercise-images.js';
+import {
+  CONTEXT_FREE_CODES,
+  DIAGNOSTICS_VERSION,
+  ERROR_CLASSES,
+  HEALTH_TIMED_CODES,
+  HEARTBEAT_INTERVAL_MS,
+  IMAGE_REQUEST,
+  MEMORY_INTERVAL_MS_BY_CODE,
+  SET_SYNC,
+  SYNCHRONOUS_WRITE_CODES,
+  WORKOUT_DIAGNOSTIC_CODES,
+  WORKOUT_DIAGNOSTICS_ENABLED_KEY,
+  WORKOUT_DIAGNOSTICS_KEY,
+  WORKOUT_HEALTH_KEY,
+  normalizeWorkoutDiagnosticsEnabled,
+  pickMemory,
+  replyKind,
+} from './watch-diagnostics.js';
 
-export const WORKOUT_DIAGNOSTICS_KEY = 'liftosaur.workout.diagnostics.v1';
-export const WORKOUT_DIAGNOSTICS_ENABLED_KEY = 'liftosaur.workout.diagnostics.enabled';
+export {
+  WORKOUT_DIAGNOSTICS_KEY,
+  WORKOUT_DIAGNOSTICS_ENABLED_KEY,
+  WORKOUT_HEALTH_KEY,
+  WORKOUT_DIAGNOSTIC_CODES,
+  createFileDiagnosticsStorage,
+  normalizeWorkoutDiagnosticsEnabled,
+  phoneFailureReason,
+  readWorkoutMemory,
+  readWorkoutRuntimeInfo,
+} from './watch-diagnostics.js';
 
-const DIAGNOSTICS_FILES = ['lifto-diagnostics-a.json', 'lifto-diagnostics-b.json'];
-const DIAGNOSTICS_LOG = 'lifto-diagnostics.log';
-const HEALTH_FILES = ['lifto-health-a.json', 'lifto-health-b.json'];
-export const WORKOUT_HEALTH_KEY = 'liftosaur.workout.health.v1';
-
-function readDiagnosticsCopy(readFileSync, path) {
-  try {
-    const copy = JSON.parse(readFileSync({ path, options: { encoding: 'utf8' } }));
-    const valid = Number.isSafeInteger(copy?.sequence) && copy.values && typeof copy.values === 'object' && !Array.isArray(copy.values);
-    return valid ? copy : null;
-  } catch {
-    return null;
-  }
-}
-
-// Steps hold only allowlisted ASCII values, so each character is one byte.
-function asciiBuffer(text) {
-  const bytes = new Uint8Array(text.length);
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    bytes[index] = code < 0x80 ? code : 0x3f;
-  }
-  return bytes.buffer;
-}
-
-// LocalStorage rewrites every key, the session included, on each save; a report kept there
-// made every set save heavier, so the watch keeps it in its own files. A restart during a write
-// can leave that file empty, so writes alternate between two copies and the newest valid one wins.
-// Rewriting that report on every tap cost the watch over half a second, so each step is appended
-// to a log instead and folded into the report only from time to time.
-export function createFileDiagnosticsStorage(fs, paths = DIAGNOSTICS_FILES, logPath = DIAGNOSTICS_LOG) {
-  const { writeFileSync } = fs;
-  const copies = createCopyStorage(fs, paths);
-  return {
-    ...copies,
-    // The always-on health summary has its own small files, so it never rewrites the opt-in report.
-    health: createCopyStorage(fs, HEALTH_FILES),
-    // Each batch starts a new line, so a line cut short by a restart never swallows the next one.
-    appendLines(lines) {
-      const fd = fs.openSync({ path: logPath, flag: fs.O_WRONLY | fs.O_CREAT | fs.O_APPEND });
-      try {
-        fs.writeSync({ fd, buffer: asciiBuffer(`\n${lines.join('\n')}`) });
-      } finally {
-        fs.closeSync({ fd });
-      }
-    },
-    readLines() {
-      try {
-        const text = fs.readFileSync({ path: logPath, options: { encoding: 'utf8' } });
-        return typeof text === 'string' ? text.split('\n').filter(Boolean) : [];
-      } catch {
-        return [];
-      }
-    },
-    clearLines() {
-      writeFileSync({ path: logPath, data: '', options: { encoding: 'utf8' } });
-    },
-  };
-}
-
-function createCopyStorage({ readFileSync, writeFileSync }, paths) {
-  let values = null;
-  let sequence = 0;
-  let target = 0;
-  function load() {
-    if (values) return values;
-    const copies = paths.map((path) => readDiagnosticsCopy(readFileSync, path));
-    const newest = copies[1] && (!copies[0] || copies[1].sequence > copies[0].sequence) ? 1 : 0;
-    values = copies[newest]?.values || {};
-    sequence = copies[newest]?.sequence || 0;
-    target = 1 - newest;
-    return values;
-  }
-  function save() {
-    writeFileSync({ path: paths[target], data: JSON.stringify({ sequence: sequence + 1, values }), options: { encoding: 'utf8' } });
-    // A failed write retries the same copy, so the last complete report is never overwritten.
-    sequence += 1;
-    target = 1 - target;
-  }
-  return {
-    getItem: (key) => load()[key],
-    setItem: (key, value) => {
-      load()[key] = value;
-      save();
-    },
-    removeItem: (key) => {
-      delete load()[key];
-      // A cleared report must not linger in the older copy.
-      save();
-      save();
-    },
-  };
-}
-
-export function normalizeWorkoutDiagnosticsEnabled(value) {
-  if (value && typeof value === 'object') return normalizeWorkoutDiagnosticsEnabled(value.value);
-  return value === true || value === 'true';
-}
-
-export const WORKOUT_DIAGNOSTIC_CODES = Object.freeze({
-  BOOT: 'BOOT',
-  ACTION_TAP: 'ACTION_TAP',
-  RENDER_START: 'RENDER_START',
-  RENDER_END: 'RENDER_END',
-  PAUSE: 'PAUSE',
-  RESUME: 'RESUME',
-  BUILD: 'BUILD',
-  DIAGNOSTICS_ON: 'DIAGNOSTICS_ON',
-  RESTORED: 'RESTORED',
-  SET_TAP: 'SET_TAP',
-  SET_SAVED: 'SET_SAVED',
-  SET_SYNCED: 'SET_SYNCED',
-  SET_SYNC_FAILED: 'SET_SYNC_FAILED',
-  FINISH_TAP: 'FINISH_TAP',
-  FINISH_SAVED: 'FINISH_SAVED',
-  FINISH_FAILED: 'FINISH_FAILED',
-  PHONE_FAILED: 'PHONE_FAILED',
-  CLEAR_START: 'CLEAR_START',
-  CLEAR_END: 'CLEAR_END',
-  SCREEN_START: 'SCREEN_START',
-  SCREEN_END: 'SCREEN_END',
-  REDRAW_START: 'REDRAW_START',
-  REDRAW_END: 'REDRAW_END',
-  ACTION_DONE: 'ACTION_DONE',
-  JS_ERROR: 'JS_ERROR',
-  HEARTBEAT: 'HEARTBEAT',
-  VIBRATION_START: 'VIBRATION_START',
-  VIBRATION_END: 'VIBRATION_END',
-  IMAGE_READY: 'IMAGE_READY',
-  IMAGE_UNAVAILABLE: 'IMAGE_UNAVAILABLE',
-  PHONE_REQUEST: 'PHONE_REQUEST',
-  PHONE_REPLY: 'PHONE_REPLY',
-  EXIT: 'EXIT',
-});
-
-const VERSION = 1;
 const MAX_EVENTS = 12;
 // A reopening where the user taps must not push the crashed run out of the report.
 const MAX_PREVIOUS_RUNS = 3;
@@ -147,17 +38,9 @@ const EVENTS_PER_RUN_WHEN_FULL = 6;
 const MAX_DATE_MILLISECONDS = 8_640_000_000_000_000;
 const VALID_CODES = new Set(Object.values(WORKOUT_DIAGNOSTIC_CODES));
 const IMAGE_OUTCOMES = new Set([WORKOUT_DIAGNOSTIC_CODES.IMAGE_READY, WORKOUT_DIAGNOSTIC_CODES.IMAGE_UNAVAILABLE]);
-const MEMORY_FIELDS = ['appUsed', 'appPeak', 'systemUsed', 'systemTotal'];
 const MAX_REPORT_BYTES = 16 * 1024;
 // Folding rewrites the whole report, so it waits for a few hundred short steps.
 const FOLD_AFTER_LINES = 400;
-const HEARTBEAT_INTERVAL_MS = 30_000;
-const HEALTH_MEMORY_INTERVAL_MS = 30_000;
-// Durations need a clock even while the opt-in report is off.
-const HEALTH_TIMED_CODES = new Set([
-  WORKOUT_DIAGNOSTIC_CODES.RENDER_START, WORKOUT_DIAGNOSTIC_CODES.RENDER_END,
-  WORKOUT_DIAGNOSTIC_CODES.SET_TAP, WORKOUT_DIAGNOSTIC_CODES.SET_SAVED,
-]);
 const VALID_ACTIONS = new Set([
   'START_SET', 'COMPLETE_SET', 'INCREASE_WEIGHT', 'DECREASE_WEIGHT', 'INCREASE_REPS', 'DECREASE_REPS',
   'INCREASE_RPE', 'DECREASE_RPE', 'PAUSE', 'RESUME', 'SKIP_WARMUP', 'NEXT_EXERCISE', 'PREVIOUS_EXERCISE',
@@ -169,43 +52,7 @@ const VALID_STATES = new Set(['NO_PLAN', 'IDLE', 'READY', 'ACTIVE_SET', 'REST', 
 const VALID_PHASES = new Set(['CLEAR', 'SCREEN', 'REDRAW', 'ACTION', 'VIBRATION', 'IMAGE', 'UNKNOWN']);
 const VALID_REQUESTS = new Set(Object.values(MESSAGE_TYPES));
 const VALID_FAILURES = new Set(['TIMEOUT', 'UNKNOWN', ...Object.values(ERROR_CODES)]);
-
-// Minimum milliseconds between memory probes per code. Periodic probes bound their cost; taps, handler
-// ends and phone traffic show where memory goes before a restart, so each request and reply is sampled.
-const MEMORY_INTERVAL_MS_BY_CODE = new Map([
-  [WORKOUT_DIAGNOSTIC_CODES.BUILD, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.RESTORED, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.SET_TAP, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.SET_SAVED, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.HEARTBEAT, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.RENDER_END, 30_000],
-  [WORKOUT_DIAGNOSTIC_CODES.ACTION_TAP, 250],
-  [WORKOUT_DIAGNOSTIC_CODES.ACTION_DONE, 250],
-  [WORKOUT_DIAGNOSTIC_CODES.PHONE_REQUEST, 0],
-  [WORKOUT_DIAGNOSTIC_CODES.PHONE_REPLY, 0],
-]);
-
-// Intermediate drawing markers must not rebuild the full session view.
-const CONTEXT_FREE_CODES = new Set([
-  WORKOUT_DIAGNOSTIC_CODES.CLEAR_START,
-  WORKOUT_DIAGNOSTIC_CODES.CLEAR_END,
-  WORKOUT_DIAGNOSTIC_CODES.SCREEN_START,
-  WORKOUT_DIAGNOSTIC_CODES.SCREEN_END,
-  WORKOUT_DIAGNOSTIC_CODES.REDRAW_START,
-  WORKOUT_DIAGNOSTIC_CODES.REDRAW_END,
-  WORKOUT_DIAGNOSTIC_CODES.ACTION_DONE,
-  WORKOUT_DIAGNOSTIC_CODES.JS_ERROR,
-]);
-
-// A restart while a reply is arriving must still show which request was pending.
-const SYNCHRONOUS_WRITE_CODES = new Set([
-  WORKOUT_DIAGNOSTIC_CODES.ACTION_TAP,
-  WORKOUT_DIAGNOSTIC_CODES.PHONE_REQUEST,
-  WORKOUT_DIAGNOSTIC_CODES.JS_ERROR,
-  WORKOUT_DIAGNOSTIC_CODES.BOOT,
-  WORKOUT_DIAGNOSTIC_CODES.PAUSE,
-  WORKOUT_DIAGNOSTIC_CODES.EXIT,
-]);
+const VALID_ERROR_CLASSES = new Set([...ERROR_CLASSES, 'UNKNOWN']);
 
 function safeEnum(value, allowed) {
   return typeof value === 'string' && allowed.has(value) ? value : undefined;
@@ -247,7 +94,7 @@ function sanitizeContext(raw) {
   for (const field of ['modal', 'overview', 'preparation', 'imagesEnabled']) {
     if (typeof raw[field] === 'boolean') context[field] = raw[field];
   }
-  const errorClass = safeEnum(raw.errorClass, new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'UNKNOWN']));
+  const errorClass = safeEnum(raw.errorClass, VALID_ERROR_CLASSES);
   if (errorClass) context.errorClass = errorClass;
   return Object.keys(context).length ? context : undefined;
 }
@@ -261,7 +108,7 @@ function sanitizeDetail(raw) {
     const value = raw[field];
     if (!value || typeof value !== 'object' || !Number.isSafeInteger(value.at) || value.at < 0 || value.at > MAX_DATE_MILLISECONDS) continue;
     if (field === 'lastMemory') {
-      const memory = sanitizeMemory(value.memory);
+      const memory = pickMemory(value.memory);
       if (memory) result.lastMemory = { at: value.at, memory };
     } else {
       const context = sanitizeContext(value.context);
@@ -281,26 +128,18 @@ function sanitizeDetail(raw) {
   return Object.keys(result).length ? result : undefined;
 }
 
-function sanitizeMemory(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const memory = {};
-  for (const field of MEMORY_FIELDS) {
-    if (Number.isSafeInteger(raw[field]) && raw[field] >= 0) memory[field] = raw[field];
-  }
-  return Object.keys(memory).length > 0 ? memory : null;
-}
-
-const HEALTH_VERSION = 1;
 const HEALTH_NUMBERS = [
   'at', 'renderMs', 'renderWorstMs', 'saveMs', 'saveWorstMs', 'persistMs', 'persistWorstMs', 'persistBytes',
   'persistWorstBytes', 'journal', 'replyBytes', 'appPeak', 'minFree', 'imageRequests', 'imageRefusals',
-  'imageFailures', 'imageOverlaps',
+  'imageFailures', 'imageOverlaps', 'saveFailures',
 ];
 const REPLY_KINDS = new Set([
   'EMPTY', 'DATA', 'WORKOUT', 'WORKOUT_REF', 'NO_WORKOUT', 'TIMEOUT', 'ERROR_UNKNOWN',
   ...Object.values(ERROR_CODES).map((code) => `ERROR_${code}`),
 ]);
+const SAVE_FAILURES = new Set(['write', 'unreadable']);
 const REPLY_TYPES = new Set([...Object.values(MESSAGE_TYPES), 'NONE']);
+
 // Durations, sizes and counts only; anything else a caller passes is dropped.
 function sanitizeHealthRun(raw, withClean) {
   if (!raw || typeof raw !== 'object') return null;
@@ -314,19 +153,21 @@ function sanitizeHealthRun(raw, withClean) {
   if (replyRequest) run.replyRequest = replyRequest;
   const replyType = safeEnum(raw.replyType, REPLY_TYPES);
   if (replyType) run.replyType = replyType;
-  const replyKind = safeEnum(raw.replyKind, REPLY_KINDS);
-  if (replyKind) run.replyKind = replyKind;
+  const replyKindValue = safeEnum(raw.replyKind, REPLY_KINDS);
+  if (replyKindValue) run.replyKind = replyKindValue;
+  const saveFailure = safeEnum(raw.saveFailure, SAVE_FAILURES);
+  if (saveFailure) run.saveFailure = saveFailure;
   if (withClean && typeof raw.clean === 'boolean') run.clean = raw.clean;
   return run;
 }
 
 function sanitizeHealth(raw) {
-  if (!raw || typeof raw !== 'object' || raw.version !== HEALTH_VERSION) return undefined;
+  if (!raw || typeof raw !== 'object' || raw.version !== DIAGNOSTICS_VERSION) return undefined;
   const run = sanitizeHealthRun(raw.run, false);
   if (!run || !Number.isSafeInteger(raw.seq) || raw.seq < 0) return undefined;
   const previous = sanitizeHealthRun(raw.previous, true);
   return {
-    version: HEALTH_VERSION,
+    version: DIAGNOSTICS_VERSION,
     seq: raw.seq,
     unclean: Number.isSafeInteger(raw.unclean) && raw.unclean >= 0 ? raw.unclean : 0,
     run,
@@ -349,42 +190,56 @@ function sanitizeHealthFile(raw) {
   };
 }
 
-// The shape of a reply, never its content: a reply adopted with the wrong shape shows here.
-function replyKind(reply) {
-  const payload = reply?.payload;
-  if (reply?.type === MESSAGE_TYPES.ERROR) return REPLY_KINDS.has(`ERROR_${payload?.code}`) ? `ERROR_${payload.code}` : 'ERROR_UNKNOWN';
-  if (!payload || typeof payload !== 'object' || Object.keys(payload).length === 0) return 'EMPTY';
-  if (!('workout' in payload)) return 'DATA';
-  const workout = payload.workout;
-  if (!workout || typeof workout !== 'object') return 'NO_WORKOUT';
-  const keys = Object.keys(workout);
-  return keys.length === 1 && keys[0] === 'startTime' ? 'WORKOUT_REF' : 'WORKOUT';
-}
-
-function replyBytes(reply) {
+function estimateJsonBytes(value, seen, depth) {
+  if (value === null) return 4;
+  const type = typeof value;
+  if (type === 'string') return value.length + 2;
+  if (type === 'number') {
+    if (!Number.isFinite(value)) return 4;
+    if (value === 0) return 1;
+    const abs = Math.abs(value);
+    const sign = value < 0 ? 1 : 0;
+    return sign + (Number.isInteger(value) ? (abs < 10 ? 1 : Math.floor(Math.log10(abs)) + 1) : 8);
+  }
+  if (type === 'boolean') return value ? 4 : 5;
+  if (type !== 'object' || depth > 24) return undefined;
+  if (seen.has(value)) return undefined;
+  seen.add(value);
   try {
-    const text = JSON.stringify(reply);
-    return typeof text === 'string' ? text.length : undefined;
-  } catch {
-    return undefined;
+    if (Array.isArray(value)) {
+      let total = 2;
+      for (let i = 0; i < value.length; i += 1) {
+        if (i > 0) total += 1;
+        const itemBytes = estimateJsonBytes(value[i], seen, depth + 1);
+        total += itemBytes === undefined ? 4 : itemBytes;
+      }
+      return total;
+    }
+    let total = 2;
+    let first = true;
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      const propBytes = estimateJsonBytes(value[key], seen, depth + 1);
+      if (propBytes === undefined) continue;
+      if (!first) total += 1;
+      first = false;
+      total += key.length + 3 + propBytes;
+    }
+    return total;
+  } finally {
+    seen.delete(value);
   }
 }
 
-export function readWorkoutMemory(getPackageInfo, getPerformance) {
-  if (typeof getPackageInfo !== 'function' || typeof getPerformance !== 'function') return null;
+function replyBytes(reply) {
+  if (reply == null) return undefined;
+  if (Number.isFinite(reply.byteLength)) return reply.byteLength;
+  if (Number.isFinite(reply.bytes)) return reply.bytes;
   try {
-    const appId = getPackageInfo()?.appId;
-    const profile = getPerformance('memory')?.memory;
-    if (!Number.isSafeInteger(appId) || !profile) return null;
-    const app = profile.app?.find((entry) => entry.appid === appId);
-    return sanitizeMemory({
-      appUsed: app?.used,
-      appPeak: app?.peak,
-      systemUsed: profile.system?.used,
-      systemTotal: profile.system?.total,
-    });
+    return estimateJsonBytes(reply, new Set(), 0);
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -395,7 +250,7 @@ function sanitizeEvents(raw) {
     if (!event || !VALID_CODES.has(event.code)) continue;
     if (!Number.isSafeInteger(event.at) || event.at < 0 || event.at > MAX_DATE_MILLISECONDS) continue;
     const cleaned = { at: event.at, code: event.code };
-    const memory = sanitizeMemory(event.memory);
+    const memory = pickMemory(event.memory);
     if (memory) cleaned.memory = memory;
     const context = sanitizeContext(event.context);
     if (context) cleaned.context = context;
@@ -406,7 +261,7 @@ function sanitizeEvents(raw) {
 
 function buildReport(events, details, previousRuns = [], health = undefined) {
   return {
-    version: VERSION,
+    version: DIAGNOSTICS_VERSION,
     events,
     ...(details ? { details } : {}),
     ...(previousRuns.length > 0 ? { previousRuns } : {}),
@@ -443,7 +298,7 @@ function sanitizeReport(raw) {
       return null;
     }
   }
-  if (!report || report.version !== VERSION || !Array.isArray(report.events)) return null;
+  if (!report || report.version !== DIAGNOSTICS_VERSION || !Array.isArray(report.events)) return null;
   const previousRuns = (Array.isArray(report.previousRuns) ? report.previousRuns : [])
     .slice(0, MAX_PREVIOUS_RUNS)
     .map(sanitizeRun)
@@ -485,16 +340,17 @@ function applyStep(report, step) {
   return buildReport(events, details, previousRuns);
 }
 
-function sanitizeStep(raw) {
-  if (!raw || !Number.isSafeInteger(raw.seq) || !Number.isSafeInteger(raw.at) || raw.at < 0 || raw.at > MAX_DATE_MILLISECONDS) return null;
+function sanitizeStep(raw, requireSeq = true) {
+  if (!raw || (requireSeq && !Number.isSafeInteger(raw.seq)) || !Number.isSafeInteger(raw.at) || raw.at < 0 || raw.at > MAX_DATE_MILLISECONDS) return null;
+  const seq = Number.isSafeInteger(raw.seq) ? { seq: raw.seq } : {};
   if (raw.code === undefined) {
-    const memory = sanitizeMemory(raw.memory);
-    return memory ? { seq: raw.seq, at: raw.at, memory } : null;
+    const memory = pickMemory(raw.memory);
+    return memory ? { ...seq, at: raw.at, memory } : null;
   }
   if (!VALID_CODES.has(raw.code)) return null;
   const context = sanitizeContext(raw.context);
   const runtime = sanitizeRuntime(raw.runtime);
-  return { seq: raw.seq, at: raw.at, code: raw.code, ...(context ? { context } : {}), ...(runtime ? { runtime } : {}) };
+  return { ...seq, at: raw.at, code: raw.code, ...(context ? { context } : {}), ...(runtime ? { runtime } : {}) };
 }
 
 function snapshotSequence(raw) {
@@ -506,38 +362,9 @@ function snapshotSequence(raw) {
   }
 }
 
-// Only the transport outcome and the phone's protocol code are kept; messages may carry workout details.
-export function phoneFailureReason(error) {
-  if (error?.code === 'NETWORK') return 'TIMEOUT';
-  return VALID_FAILURES.has(error?.code) ? error.code : 'UNKNOWN';
-}
-
-export function readWorkoutRuntimeInfo(product, getPackageInfo, deviceInfo, getSystemInfo) {
-  const result = { product: product === 'companion' ? 'companion' : 'workout', revision: 'crash-trace-1' };
-  try {
-    // Zepp's QuickJS compiler rejects optional direct calls inside its with wrapper.
-    const info = typeof getPackageInfo === 'function' ? getPackageInfo() : null;
-    if (typeof info?.version?.name === 'string') result.appVersion = info.version.name;
-    else if (typeof info?.version === 'string') result.appVersion = info.version;
-    if (Number.isSafeInteger(info?.version?.code)) result.appCode = info.version.code;
-  } catch {}
-  if (deviceInfo && typeof deviceInfo === 'object') {
-    for (const field of ['deviceSource', 'width', 'height', 'screenShape']) {
-      if (Number.isSafeInteger(deviceInfo[field]) && deviceInfo[field] >= 0) result[field] = deviceInfo[field];
-    }
-  }
-  try {
-    const info = typeof getSystemInfo === 'function' ? getSystemInfo() : null;
-    if (typeof info?.firmwareVersion === 'string') result.firmware = info.firmwareVersion;
-    if (typeof info?.osVersion === 'string') result.os = info.osVersion;
-    if (typeof info?.minAPI === 'string') result.api = info.minAPI;
-  } catch {}
-  return sanitizeRuntime(result) || { product: result.product, revision: result.revision };
-}
-
 export function createWorkoutDiagnostics(storage, now = () => Date.now(), sampleMemory = () => null, providers = {}) {
   let enabled = false;
-  let memory = { version: VERSION, events: [] };
+  let memory = { version: DIAGNOSTICS_VERSION, events: [] };
   let runtimeReadAttempted = false;
   let lastHeartbeatAt = -Infinity;
   let lastMemoryAttemptAt = -Infinity;
@@ -621,7 +448,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
   }
 
   function noteHealthMemory(raw) {
-    const sample = sanitizeMemory(raw);
+    const sample = pickMemory(raw);
     if (!sample) return;
     changeHealth(() => {
       const peak = sample.appPeak ?? sample.appUsed;
@@ -634,7 +461,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
   }
 
   function healthSummary() {
-    return sanitizeHealth({ version: HEALTH_VERSION, seq: healthSeq, unclean: uncleanExits, run, previous: previousRun });
+    return sanitizeHealth({ version: DIAGNOSTICS_VERSION, seq: healthSeq, unclean: uncleanExits, run, previous: previousRun });
   }
 
   function cancelHealthWrite() {
@@ -675,8 +502,6 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
     }
   }
 
-  const IMAGE_REQUEST = MESSAGE_TYPES.GET_EXERCISE_IMAGE;
-  const SET_SYNC = MESSAGE_TYPES.SYNC_WORKOUT_SETS;
   function settle(request) {
     if (request && inFlight.get(request) > 0) inFlight.set(request, inFlight.get(request) - 1);
   }
@@ -703,7 +528,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
         settle(request);
         run.replyRequest = request;
         run.replyType = safeEnum(reply?.type, REPLY_TYPES);
-        run.replyKind = replyKind(reply);
+        run.replyKind = safeEnum(replyKind(reply), REPLY_KINDS);
         run.replyBytes = replyBytes(reply);
       } else if (code === WORKOUT_DIAGNOSTIC_CODES.PHONE_FAILED) {
         settle(request);
@@ -716,7 +541,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
         run[field] = (run[field] || 0) + 1;
       }
     });
-    if (code === WORKOUT_DIAGNOSTIC_CODES.RENDER_END && !enabled && at - lastHealthMemoryAt >= HEALTH_MEMORY_INTERVAL_MS) {
+    if (code === WORKOUT_DIAGNOSTIC_CODES.RENDER_END && !enabled && at - lastHealthMemoryAt >= HEARTBEAT_INTERVAL_MS) {
       lastHealthMemoryAt = at;
       try { noteHealthMemory(sampleMemory(code)); } catch {}
     }
@@ -744,7 +569,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
 
   function writeStorage(report) {
     cancelFlush();
-    memory = sanitizeReport(report) || { version: VERSION, events: [] };
+    memory = sanitizeReport(report) || { version: DIAGNOSTICS_VERSION, events: [] };
     try {
       if (!storage || typeof storage.setItem !== 'function') return false;
       storage.setItem(WORKOUT_DIAGNOSTICS_KEY, JSON.stringify(journal ? { ...memory, seq: sequence } : memory));
@@ -821,7 +646,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
       enabled = next;
       if (!next) {
         cancelFlush();
-        memory = { version: VERSION, events: [] };
+        memory = { version: DIAGNOSTICS_VERSION, events: [] };
         pendingLines = [];
         loggedLines = 0;
       }
@@ -876,11 +701,11 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
         const synchronous = SYNCHRONOUS_WRITE_CODES.has(code) || flushDelayMs === 0;
         save(step, synchronous);
         // The step is saved before the probe, so a probe that never returns still leaves it behind.
-        const memoryInterval = MEMORY_INTERVAL_MS_BY_CODE.get(code);
+        const memoryInterval = MEMORY_INTERVAL_MS_BY_CODE[code];
         if (memoryInterval !== undefined && at - lastMemoryAttemptAt >= memoryInterval) {
           lastMemoryAttemptAt = at;
           let sampled = null;
-          try { sampled = sanitizeMemory(sampleMemory(code)); } catch {}
+          try { sampled = pickMemory(sampleMemory(code)); } catch {}
           noteHealthMemory(sampled);
           if (sampled) {
             const sample = { seq: ++sequence, at, memory: sampled };
@@ -898,8 +723,22 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
     },
     replace(report) {
       if (!enabled) return false;
+      // Raw step lines uploaded from the watch thin recorder: fold onto the stored report.
+      if (report && typeof report === 'object' && report.version === DIAGNOSTICS_VERSION && Array.isArray(report.lines)) {
+        let next = sanitizeReport(memory) || { version: DIAGNOSTICS_VERSION, events: [] };
+        for (const line of report.lines) {
+          let raw = line;
+          if (typeof raw === 'string') {
+            try { raw = JSON.parse(raw); } catch { raw = null; }
+          }
+          const step = sanitizeStep(raw, false);
+          if (step) next = applyStep(next, step);
+        }
+        const health = sanitizeHealth(report.health) || (memory.health ? sanitizeHealth(memory.health) : undefined);
+        return writeStorage({ ...next, ...(health ? { health } : {}) });
+      }
       // A health patch from the watch updates the summary and keeps the steps already received.
-      if (report && typeof report === 'object' && report.version === VERSION && !Array.isArray(report.events)) {
+      if (report && typeof report === 'object' && report.version === DIAGNOSTICS_VERSION && !Array.isArray(report.events)) {
         const health = sanitizeHealth(report.health);
         return health ? writeStorage({ ...memory, health }) : false;
       }
@@ -927,7 +766,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
       if (!enabled) return none;
       try {
         loadHealth();
-        const report = sanitizeReport(memory) || { version: VERSION, events: [] };
+        const report = sanitizeReport(memory) || { version: DIAGNOSTICS_VERSION, events: [] };
         const fingerprint = reportFingerprint(report);
         const health = healthSummary();
         const seq = healthSeq;
@@ -939,7 +778,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
         }
         if (health && seq !== uploaded.health) {
           return {
-            payload: { diagnostics: { version: VERSION, health } },
+            payload: { diagnostics: { version: DIAGNOSTICS_VERSION, health } },
             commit() { uploaded = { ...uploaded, health: seq }; },
           };
         }
@@ -963,7 +802,7 @@ export function createWorkoutDiagnostics(storage, now = () => Date.now(), sample
         return result;
       } catch (error) {
         let errorClass = 'UNKNOWN';
-        try { if (['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError'].includes(error?.constructor?.name)) errorClass = error.constructor.name; } catch {}
+        try { if (ERROR_CLASSES.has(error?.constructor?.name)) errorClass = error.constructor.name; } catch {}
         const eventContext = sanitizeContext({ phase, errorClass });
         if (eventContext) recordEvent(WORKOUT_DIAGNOSTIC_CODES.JS_ERROR, eventContext);
         throw error;
@@ -1050,6 +889,46 @@ export function formatWorkoutDiagnostics(raw) {
   if (report.health) lines.push(...formatHealth(report.health, mib));
 
   return lines.join('\n');
+}
+
+// Plain numbers for the phone settings page: what the last workout run cost the watch.
+export function summarizeWorkoutHealth(raw) {
+  const report = sanitizeReport(raw);
+  if (!report?.health) return null;
+  const { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, saveFailures, saveFailure } = report.health.run;
+  const runtime = report.details?.runtime;
+  return { at, minFree, imageRequests, imageRefusals, imageFailures, saveWorstMs, renderWorstMs, saveFailures, saveFailure, appVersion: runtime?.appVersion, appCode: runtime?.appCode };
+}
+
+// Without the opt-in the stored summary says in which minute the runs were, not at which millisecond:
+// when a lifter trains does not need more precision than the page shows.
+function toMinutes(health) {
+  const rounded = (run) => (Number.isSafeInteger(run?.at) ? { ...run, at: run.at - (run.at % 60_000) } : run);
+  return { ...health, run: rounded(health.run), ...(health.previous ? { previous: rounded(health.previous) } : {}) };
+}
+
+// The health summary is counters, durations, sizes and memory figures plus the installed build: no
+// workout content. The phone keeps it whatever the diagnostics toggle says; the build rides along
+// so the About line works too.
+export function storeWatchHealth(storage, raw) {
+  const health = sanitizeHealth(raw?.health);
+  if (!health) return false;
+  const { appVersion, appCode } = raw.health.runtime || {};
+  const runtime = sanitizeRuntime({ appVersion, appCode });
+  try {
+    storage.setItem(WORKOUT_DIAGNOSTICS_KEY, JSON.stringify(buildReport([], runtime ? { runtime } : undefined, [], toMinutes(health))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// What stays of a stored report when the step log is turned off: the health summary and the build.
+export function withoutDiagnosticSteps(raw) {
+  const report = sanitizeReport(raw);
+  if (!report?.health) return null;
+  const runtime = report.details?.runtime;
+  return JSON.stringify(buildReport([], runtime ? { runtime } : undefined, [], report.health));
 }
 
 function formatHealth(health, mib) {

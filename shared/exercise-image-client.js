@@ -574,6 +574,14 @@ export function createExerciseImageClient({
         scheduleNext();
       } else preloadStopped = true;
     },
+    // Clears LOW_MEMORY refusals when the memory governor recovers so visible images retry cleanly.
+    clearLowMemoryFailures() {
+      for (const [url, entry] of entries) {
+        if (entry.status === 'unavailable' && entry.failure === 'LOW_MEMORY') {
+          entries.delete(url);
+        }
+      }
+    },
     hold,
     defer,
     dispose() {

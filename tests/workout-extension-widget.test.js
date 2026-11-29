@@ -1,4 +1,5 @@
 import { isPurpleRestRing, darkenColor } from '../shared/rest-visual.js';
+import { readWatchOptions } from '../shared/watch-options.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
@@ -307,10 +308,11 @@ test('exercise Info stays available with missing details and explains the empty 
     let button;
     let opened;
     let openedTitle;
-    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages',
+    const render = new Function('addWidget', 'widget', 'px', 'font', 'THEME', 'openNotes', 'exerciseImages', 'workoutController', 'SESSION_STATES', 'watchOptions',
       `${extractFunction(source, 'renderExerciseInfo')}; return renderExerciseInfo;`)(
       (type, props) => { button = props; }, { BUTTON: 'button' }, x => x,
-      () => 20, {}, (title, content) => { opened = content; openedTitle = title; }, null);
+      () => 20, {}, (title, content) => { opened = content; openedTitle = title; }, null,
+      { view: () => ({ state: 'ACTIVE_SET', exerciseName: 'Bench Press', exerciseDetails: details }) }, { REST: 'REST' }, readWatchOptions());
     render('Bench Press', details, 88, 36);
     assert.equal(button.text, 'Info');
     button.click_func();
@@ -425,7 +427,7 @@ test('prepared active set UI matches contracts: no purple pill, > Start set coun
 
   const env = {
     ...watchLayout,
-    normalizeWorkoutDisplaySettings, weightStepperDisplay, accountSettings: {},
+    normalizeWorkoutDisplaySettings, weightStepperDisplay, accountSettings: {}, watchOptions: readWatchOptions(), hiddenSteppers: {}, releaseHeldSteppers() {},
     renderWorkoutProgress() {},
     isPurpleRestRing,
     darkenColor,
@@ -447,6 +449,7 @@ test('prepared active set UI matches contracts: no purple pill, > Start set coun
     },
     formatActiveSetProgress: () => 'SET 1/3',
     formatLoadoutLabel: () => '100 KG',
+    plateLabelForSet: () => '100 KG',
     formatEditableSetValue: (val) => String(val),
     truncate: (t) => t,
     supersetColor: () => 0xffffff,
@@ -629,6 +632,12 @@ test('tick updates prepared Start set action in place across zero, overtime, and
     syncWarning: null,
     liveWidgets,
     lastRenderedSecond: null,
+    lastClockCheckSec: null,
+    lastPollTickAt: 0,
+    memoryGovernor: {
+      sample: () => 'GREEN',
+      allowsPolling: () => true,
+    },
     updateLiveWidget: (key, props) => {
       if (liveWidgets[key]) {
         Object.assign(liveWidgets[key].props, props);
@@ -689,7 +698,7 @@ test('a failed program request shows the phone connection screen, not an empty a
     beginRequest() {}, renderUI() {}, resetConnectionRetry() {}, logRecoverableError() {}, failRequest() {},
     loadDisplaySettings: () => Promise.resolve(),
     workoutController: { markAuthoritativeResponse() {} },
-    workoutToDayPlan: () => null,
+    planFromReply: () => null,
     isTemporaryPhoneError: (err) => err.code === 'TIMEOUT',
     scheduleConnectionRetry() { state.retries += 1; },
     send: (type) => {
@@ -719,7 +728,7 @@ test('a program list API failure still opens the next workout instead of Setup',
     loadOutline(program, options) { state.outlines.push({ program, options }); },
     loadDisplaySettings: () => Promise.resolve(),
     workoutController: { markAuthoritativeResponse() {} },
-    workoutToDayPlan: (workout) => ({ ...workout, unit: 'kg' }),
+    planFromReply: (reply) => (reply.workout ? { ...reply.workout, unit: 'kg' } : null),
     isTemporaryPhoneError: () => false,
     scheduleConnectionRetry() { state.retries += 1; },
     send: (type) => {
@@ -752,7 +761,7 @@ test('an outline failure during the first load leaves the loading screen for one
       renderUI() {}, resetConnectionRetry() {}, logRecoverableError() {},
       loadDisplaySettings: () => Promise.resolve(),
       workoutController: { markAuthoritativeResponse() {} },
-      workoutToDayPlan: () => null,
+        planFromReply: () => null,
       suggestedProgramIndex: (programs) => programs.findIndex((program) => program.isCurrent),
       isTemporaryPhoneError: (err) => err.message === 'Phone request timeout',
       scheduleConnectionRetry() { state.retries += 1; },
@@ -782,7 +791,7 @@ test('tapping Retry again while the first load is in flight starts no second loa
     let loads = 0;
     const state = {
       screen: 'SETUP', isBusy: false, statusMessage: '', errorMessage: '', connectionRetryTimer: null, connectionRetryAttempt: 0,
-      EXTENSION_SCREENS: {}, MESSAGE_TYPES: {}, PHONE_CONNECTING_MESSAGE: '', PHONE_CONNECTION_TITLE: '',
+      EXTENSION_SCREENS: {}, MESSAGE_TYPES: {}, planFromReply: () => null, PHONE_CONNECTING_MESSAGE: '', PHONE_CONNECTION_TITLE: '',
       widget: { FILL_RECT: 'rect', TEXT: 'text', BUTTON: 'button' }, align: {}, text_style: {}, THEME: {},
       px: (value) => value, font: () => 20, renderTitle() {}, renderUI() {}, clearTimeout() {},
       phoneConnectionMessage: () => '',

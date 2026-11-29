@@ -30,6 +30,7 @@ test('deferred snapshots preserve newer writes, navigation and recovery across s
       let current = oldSnapshot;
       const store = createSessionStore(createMemoryStorageAdapter());
       const controller = createWorkoutController({
+        mapWorkout: workoutToDayPlan,
         now: () => 1000, store, refreshPolicy: openPolicy,
         // Set batches are acknowledged with the start time only; snapshots come from the running workout read.
         request: async type => {
@@ -74,7 +75,7 @@ test('deferred snapshots preserve newer writes, navigation and recovery across s
       assert.deepEqual(controller.getWorkoutSetWrites(), writes);
       assert.equal(controller.view().entryId, 'entry-1');
       if (timing === 'latest snapshot') assert.equal(controller.view().currentSet.targetReps, 8);
-      const restored = createWorkoutController({ store, now: () => 1000 });
+      const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });
       assert.equal(restored.restore().success, true);
       assert.deepEqual(restored.getWorkoutSetWrites(), writes);
       if (timing === 'pending') {

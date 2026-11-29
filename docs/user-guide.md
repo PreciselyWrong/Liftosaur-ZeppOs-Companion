@@ -1,6 +1,6 @@
 # Lifto user guide
 
-Lifto is an unofficial Liftosaur client for Amazfit watches. The current release is 0.5.15 beta. Start in demo mode if you want to try the controls before connecting an account.
+Lifto is an unofficial Liftosaur client for Amazfit watches. The current release is 0.5.16 beta. Start in demo mode if you want to try the controls before connecting an account.
 
 ## Choose your app
 
@@ -39,6 +39,22 @@ In the selected Lifto app's phone Settings, open **Workout display**:
 
 Preferences are configured separately for Companion and Workout. Reopen the watch app while connected to receive the latest settings. These options do not change the workout prescription or rest deadline.
 
+### Watch status
+
+The phone Settings show what the watch last reported: when, the lowest free memory seen with a plain verdict, how many exercise images were shown or refused for low memory, how many session saves failed, and the slowest save. It needs no diagnostics setting. If the verdict says memory is low, images are paused on the watch until memory recovers.
+
+### More options in Lifto Workout
+
+The Lifto Workout Settings add options that the watch keeps between launches. Each starts on today's behaviour:
+
+- **Memory mode**: Auto lets the watch shed images, halos and background checks as memory runs low. Light always keeps them off. Full always never sheds anything and may restart the watch on a model with little memory.
+- **Exercise image places** and **Preload**: choose where pictures appear (list, Info, Prepare) and whether the day's pictures load ahead.
+- **Rest**: halo glow, smooth or once-per-second countdown, vibration at the end of rest, and the early warning (off, 5, 8 or 10 seconds).
+- **Set screen**: hide the weight, reps or RPE buttons, the Info button or the clock. A set that needs a value typed in still shows its buttons.
+- **Sync and start**: how often the watch checks the phone for changes (normal, rare, only when you tap Sync) and whether to open straight on the next workout.
+
+Completed sets are always saved and sent whatever these options say. A change to the weight, reps or RPE buttons is saved a fraction of a second after your last tap and always before the set is completed.
+
 ## Pause, correct and synchronize
 
 - Tap the purple elapsed timer to open workout Pause/Resume. Workout also follows the native activity's pause state.
@@ -57,7 +73,7 @@ Preferences are configured separately for Companion and Workout. Reopen the watc
 | Workout does not alert while hidden | Return to Lifto. An expired rest has a catch-up alert; background alert delivery is not confirmed on every device. |
 | The Workout page is missing | Follow the model-specific installation path. Installation package coverage does not prove native Workout support. |
 
-For a recurring restart, enable **Record watch diagnostics** in the affected app's phone Settings and use that app normally. After a restart, reopen it and copy **Recent watch steps** under **Diagnostics** in the phone settings. Include the exact watch model and the action that preceded the restart; firmware and app build are captured automatically when available. Lifto Workout also keeps a small health summary on the watch (durations, sizes and counts only) that joins the report once you enable diagnostics, so it can show a restart that happened before you switched them on. Never share your API key. The [tester guide](https://github.com/PreciselyWrong/Liftosaur-ZeppOs-Companion/blob/main/docs/tester-guide.md#reporting-a-problem) explains the report's limits.
+For a recurring restart, enable **Record watch diagnostics** in the affected app's phone Settings and use that app normally. After a restart, reopen it and copy **Recent watch steps** under **Diagnostics** in the phone settings. Include the exact watch model and the action that preceded the restart; firmware and app build are captured automatically when available. Lifto Workout also keeps a small health summary on the watch (durations, sizes and counts only) that is shown under **Watch status** in the phone settings even with diagnostics off, and joins the report once you enable them. Never share your API key. The [tester guide](https://github.com/PreciselyWrong/Liftosaur-ZeppOs-Companion/blob/main/docs/tester-guide.md#reporting-a-problem) explains the report's limits.
 
 ## Compatibility and current limits
 

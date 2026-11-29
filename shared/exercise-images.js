@@ -1,3 +1,5 @@
+import { evaluateMemoryLevel, MEMORY_LEVELS } from './memory-governor.js';
+
 export const MAX_EXERCISE_IMAGE_BYTES = 512 * 1024;
 
 // Every step at which an exercise image can stop: the phone service reports the first group as
@@ -9,15 +11,10 @@ export const EXERCISE_IMAGE_FAILURES = new Set([
   'FILE_INVALID', 'FILE_TOO_LARGE', 'LOW_MEMORY', 'UNKNOWN',
 ]);
 
-// The Active 2 closed the app without a message right after an image request made at 0.0 of 3.0 MiB
-// system free, while earlier requests at 0.3 MiB worked. Below this the watch skips the request.
-const MIN_IMAGE_FREE_MEMORY_BYTES = 256 * 1024;
-
+// Delegated to the memory governor so the 256 KB image threshold has a single source of truth.
 export function hasImageMemoryHeadroom(memory) {
-  const total = memory?.systemTotal;
-  const used = memory?.systemUsed;
-  if (!Number.isFinite(total) || !Number.isFinite(used) || total <= 0) return true;
-  return total - used >= MIN_IMAGE_FREE_MEMORY_BYTES;
+  const level = evaluateMemoryLevel(memory);
+  return level === MEMORY_LEVELS.GREEN || level === MEMORY_LEVELS.AMBER;
 }
 for (const stage of ['DOWNLOAD', 'CONVERSION', 'TRANSFER']) {
   for (const error of ['SIMULATOR_UNSUPPORTED', 'HTTP_STATUS', 'NATIVE_FAILURE', 'TIMEOUT', 'CANCELED', 'UNEXPECTED']) {

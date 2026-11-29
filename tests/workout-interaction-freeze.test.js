@@ -7,6 +7,7 @@ import { createWorkoutDiagnostics, WORKOUT_DIAGNOSTIC_CODES as C, WORKOUT_DIAGNO
 import { createWorkoutController } from '../shared/workout-controller.js';
 import { SESSION_STATES } from '../shared/workout-session.js';
 import { createSessionStore, createMemoryStorageAdapter } from '../shared/session-storage.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 
 const sources = Object.fromEntries(['workout', 'companion'].map(product => [product,
   readFileSync(new URL(`../${product === 'workout' ? 'data-widget' : 'page'}/common/index.js`, import.meta.url), 'utf8'),
@@ -58,6 +59,7 @@ function renderer(product, setsCount = 2) {
   const sessionStore = createSessionStore(createMemoryStorageAdapter());
   const store = { ...sessionStore, save(data) { calls.push('journal'); return sessionStore.save(data); } };
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store, now: () => 1000,
     onChange() { env.controllerUiDirty = true; },
   });
@@ -95,6 +97,7 @@ function renderer(product, setsCount = 2) {
       });
     },
     workoutController: controller, session: controller, directSync: { mode: 'LEGACY' },
+    memoryProbe: { probe() {} },
     checkRequiredPhoneInput: () => null, phoneRequiredReason: null, syncWarning: null,
     restAlertTracker: { reset() {} }, nativePauseReconciler: { reset() {} },
     stopVibration() {},
@@ -103,7 +106,9 @@ function renderer(product, setsCount = 2) {
     submitWorkout() { finishRequests++; calls.push('finish'); },
     ensureDirectWorkoutStarted: () => new Promise(() => {}),
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
+    memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
+    stepperSaveTimer: null, heldSteppers: null, hiddenSteppers: {},
   };
   vm.createContext(env);
   const configStart = source.indexOf('const workoutDiagnostics = createWorkoutDiagnostics(');
@@ -112,6 +117,7 @@ function renderer(product, setsCount = 2) {
   const functions = ['addRawWidget', 'addActionWidget', 'clearWidgets', 'scheduleRenderUI', 'cancelScheduledRender', 'renderUI', 'drawScreen'];
   functions.push('createSpecWidget');
   if (product === 'companion') functions.push('wrapNativeAction', 'completeCurrentSet', 'persistAndRender', 'handleStartWorkout', 'updateScreenDuringTap');
+  else functions.push('clearBrowseState', 'cancelStepperSave', 'flushStepperSave', 'releaseHeldSteppers');
   vm.runInContext(functions.map(name => extract(source, name)).join('\n'), env);
   const active = extract(source, 'renderActiveSetScreen');
   const propsStart = active.indexOf("addLiveButton('actionButton', {") + "addLiveButton('actionButton', ".length;
@@ -203,7 +209,7 @@ for (const product of Object.keys(sources)) {
     f.tap(button);
     assert.equal(f.controller.getWorkoutSetWrites().length, 1);
     assert.equal(f.finishRequests, setsCount === 1 ? 1 : 0);
-    const restored = createWorkoutController({ store: f.store, now: () => 1000 });
+    const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store: f.store, now: () => 1000 });
     assert.equal(restored.restore().success, true);
     assert.equal(restored.getWorkoutSetWrites().length, 1);
     assert.equal(restored.view().state, expected);

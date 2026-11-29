@@ -19,6 +19,7 @@ async function startedOnline() {
   link.setAuto(true);
   let time = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => time,

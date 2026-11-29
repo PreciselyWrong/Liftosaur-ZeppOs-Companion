@@ -133,6 +133,14 @@ App(
   copyDirRecursive(path.join(resolvedRootDir, 'data-widget'), path.join(resolvedTargetDir, 'data-widget'));
   copyDirRecursive(path.join(resolvedRootDir, 'app-side'), path.join(resolvedTargetDir, 'app-side'));
   copyDirRecursive(path.join(resolvedRootDir, 'setting'), path.join(resolvedTargetDir, 'setting'));
+  // The watch options only act in the Workout app, so only its settings page shows them.
+  const settingsPath = path.join(resolvedTargetDir, 'setting', 'index.js');
+  const settingsSource = fs.readFileSync(settingsPath, 'utf8');
+  const optionsOff = 'const SHOWS_WATCH_OPTIONS = false;';
+  if (settingsSource.split(optionsOff).length !== 2) {
+    throw new Error('The settings page must declare SHOWS_WATCH_OPTIONS exactly once');
+  }
+  fs.writeFileSync(settingsPath, settingsSource.replace(optionsOff, 'const SHOWS_WATCH_OPTIONS = true;'));
   copyDirRecursive(path.join(resolvedRootDir, 'shared'), path.join(resolvedTargetDir, 'shared'));
   copyDirRecursive(path.join(resolvedRootDir, 'assets'), path.join(resolvedTargetDir, 'assets'));
 
