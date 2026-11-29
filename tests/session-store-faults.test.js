@@ -77,7 +77,7 @@ test('an unreadable plan copy is a failure, not "no session", and a new workout 
   unreadable = 'lifto-session-plan-a.dat';
   const before = new Map(memory.files);
 
-  const controller = createWorkoutController({ store: createSessionStore(files), now: () => 5000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store: createSessionStore(files), now: () => 5000 });
   const restored = controller.restore();
   assert.equal(restored.success, false);
   assert.equal(restored.reason, 'UNREADABLE');

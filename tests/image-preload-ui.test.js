@@ -72,7 +72,7 @@ for (const [product, dispatcher] of [['data-widget', 'addActionWidget'], ['page'
     const env = {
       isTearingDown: false, isPaused: false, hasBuilt: true, isNotesModalOpen: false, isOverviewOpen: true,
       controllerUiDirty: false, preparationImageUrl: 'https://example.com/a.png', activeNotesImageUrl: null,
-      SESSION_STATES, workoutController: { view: () => ({ state: SESSION_STATES.READY }) },
+      SESSION_STATES, workoutController: { view: () => ({ state: SESSION_STATES.READY }), state: () => SESSION_STATES.READY },
       session: { view: () => ({ state: SESSION_STATES.READY }) },
       workoutDiagnostics: { record: (code) => recorded.push(code) },
       WORKOUT_DIAGNOSTIC_CODES: { IMAGE_READY: 'IMAGE_READY', IMAGE_UNAVAILABLE: 'IMAGE_UNAVAILABLE' },

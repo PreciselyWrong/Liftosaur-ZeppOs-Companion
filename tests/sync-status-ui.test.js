@@ -11,11 +11,13 @@ for (const product of ['page', 'data-widget']) {
     const widgets = [];
     const env = {
       EXTENSION_CLOCK_LAYOUT, WORKOUT_TIMER_MODAL_LAYOUT, recordingLabel, recordingDetails,
+      PHONE_UPDATE_REQUIRED_CODE: 'PHONE_UPDATE_REQUIRED', PHONE_UPDATE_REQUIRED_MESSAGE: 'Update Lifto on phone',
       isTearingDown: false, isPaused: false, isNotesModalOpen: false, isWorkoutTimerControlsOpen: false,
       isSyncDetailsOpen: false, isEditLastSetOpen: false, lastSetEditError: null, controllerUiDirty: false,
       SESSION_STATES: { ACTIVE_SET: 'ACTIVE_SET', REST: 'REST', FINISHED: 'FINISHED' },
       workoutController: {
         view: () => ({ state: 'REST' }),
+        state() { return this.view().state; },
         sync: () => ({ mode: 'DIRECT', startConfirmed: true, acknowledgedSetCount: 1 }),
         getWorkoutSetWrites: () => [{ setId: 's1' }, { setId: 's2' }], getPendingSetCount: () => 1,
       },

@@ -26,10 +26,18 @@ function stripAccept(payload) {
   return { compact, clean: Object.keys(clean).length ? clean : undefined };
 }
 
-function compactFallback(result, isCurrent, incomingSig) {
+// A service that answers raw workouts: the account unit still wins over the unit of the first weighted set.
+async function compactFallback(service, result, isCurrent, incomingSig) {
   if (!result || result.plan !== undefined || result.unchanged === true) return result;
   if (!result.workout) return { plan: null };
-  const plan = encodeCompactPlan(workoutToDayPlan(result.workout, { isCurrent }));
+  let units = null;
+  try {
+    const settings = await service.getSettings();
+    units = settings && settings.units ? settings.units : null;
+  } catch {
+    // Without settings the plan takes the unit of its own sets.
+  }
+  const plan = encodeCompactPlan(workoutToDayPlan(result.workout, { isCurrent, units }));
   const rev = workoutSignature(plan);
   if (typeof incomingSig === 'string' && incomingSig === rev) return { unchanged: true };
   plan.rev = rev;
@@ -144,7 +152,7 @@ export function createSideRouter({ programService = null, workoutService = null,
             if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
             const { compact, clean } = stripAccept(rawMessage.payload);
             const result = compact
-              ? compactFallback(await workoutService.getNextWorkout(clean, { compact: true }), false, null)
+              ? await compactFallback(workoutService, await workoutService.getNextWorkout(clean, { compact: true }), false, null)
               : await workoutService.getNextWorkout(rawMessage.payload || undefined);
             return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_NEXT_DATA, result);
           } catch (err) {
@@ -166,7 +174,7 @@ export function createSideRouter({ programService = null, workoutService = null,
               options.signature = p.signature;
             }
             const rawResult = await workoutService.getCurrentWorkout(Object.keys(options).length ? options : undefined);
-            const result = compact ? compactFallback(rawResult, true, hasSig ? p.signature : null) : rawResult;
+            const result = compact ? await compactFallback(workoutService, rawResult, true, hasSig ? p.signature : null) : rawResult;
             if (result && result.unchanged === true) {
               return createReply(rawMessage, MESSAGE_TYPES.WORKOUT_CURRENT_DATA, { unchanged: true });
             }
@@ -197,7 +205,7 @@ export function createSideRouter({ programService = null, workoutService = null,
             if (invalid) return createError(rawMessage, ERROR_CODES.INVALID_ENVELOPE, invalid);
             const { compact, clean } = stripAccept(rawMessage.payload);
             if (compact) {
-              const result = compactFallback(await workoutService.startWorkout(clean || {}, { compact: true }), true, null);
+              const result = await compactFallback(workoutService, await workoutService.startWorkout(clean || {}, { compact: true }), true, null);
               return createReply(rawMessage, MESSAGE_TYPES.START_WORKOUT_DATA, result);
             }
             const result = await workoutService.startWorkout(rawMessage.payload || {});

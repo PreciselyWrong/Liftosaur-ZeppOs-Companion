@@ -44,7 +44,7 @@ async function runWorkout({ online }) {
   const store = createSessionStore(adapter);
   const tapBytes = [];
   let time = 1_000_000;
-  const controller = createWorkoutController({ store, request: link.request, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: () => time });
 
   const next = await link.phoneHandle(MESSAGE_TYPES.GET_WORKOUT_NEXT, {});
   controller.loadPlan(workoutToDayPlan(next.payload.workout), { clearStore: true });
@@ -76,7 +76,7 @@ async function runWorkout({ online }) {
   }
 
   // The stored journal still restores the exact workout.
-  const restored = createWorkoutController({ store, now: () => time });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => time });
   assert.equal(restored.restore().success, true);
   assert.deepEqual(restored.getWorkoutSetWrites(), controller.getWorkoutSetWrites());
 
@@ -124,7 +124,7 @@ async function longWorkoutCost() {
   const adapter = createCountingAdapter();
   const store = createSessionStore(adapter);
   let time = 1_000_000;
-  const controller = createWorkoutController({ store, request: link.request, now: () => time });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: () => time });
   const next = await link.phoneHandle(MESSAGE_TYPES.GET_WORKOUT_NEXT, {});
   controller.loadPlan(workoutToDayPlan(next.payload.workout), { clearStore: true });
   controller.startWorkout();
@@ -169,7 +169,7 @@ test('a long workout costs the same per set at its end as at its start', async (
 async function startedController(store) {
   const cloud = createFakeCloud(buildApiWorkout([[0, 2]]));
   const link = createPhoneLink(cloud);
-  const controller = createWorkoutController({ store, request: link.request, now: () => 1_000_000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, request: link.request, now: () => 1_000_000 });
   const next = await link.phoneHandle(MESSAGE_TYPES.GET_WORKOUT_NEXT, {});
   controller.loadPlan(workoutToDayPlan(next.payload.workout), { clearStore: true });
   controller.startWorkout();

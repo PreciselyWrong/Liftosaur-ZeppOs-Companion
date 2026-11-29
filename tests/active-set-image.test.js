@@ -56,6 +56,7 @@ function renderSetScreen(product, { resting, warmup, imageStatus }) {
     formatSeconds: () => '0:59',
     formatActiveSetProgress: () => (warmup ? 'WARMUP 1/2' : 'SET 1/3'),
     formatLoadoutLabel: () => '60 KG',
+    plateLabelForSet: () => '60 KG',
     formatEditableSetValue: (value) => String(value),
     truncate: (text) => text,
     supersetColor: () => 0,

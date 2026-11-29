@@ -51,7 +51,12 @@ import { createSessionStore, createWatchFileAdapter } from '../../shared/session
 import { createFileDiagnosticsStorage, createWatchDiagnostics as createWorkoutDiagnostics, readWorkoutMemory, readWorkoutRuntimeInfo, normalizeWorkoutDiagnosticsEnabled, phoneFailureReason, WORKOUT_DIAGNOSTIC_CODES, WORKOUT_DIAGNOSTICS_KEY } from '../../shared/watch-diagnostics.js';
 import { createMemoryProbe } from '../../shared/memory-probe.js';
 import * as watchFiles from '@zos/fs';
-import { workoutToDayPlan } from '../../shared/workout-api-plan.js';
+import {
+  createCompactPlanAdapter,
+  withCompactAccept,
+  PHONE_UPDATE_REQUIRED_CODE,
+  PHONE_UPDATE_REQUIRED_MESSAGE,
+} from '../../shared/compact-plan.js';
 import { formatLoadoutLabel } from '../../shared/weight-rounding.js';
 import {
   PHONE_CONNECTING_MESSAGE,
@@ -181,7 +186,7 @@ const workoutDiagnostics = createWorkoutDiagnostics(diagnosticsStorage, undefine
   flushDelayMs: 250,
   // onPause marks a clean exit, so the next launch can tell a silent kill from a normal close.
   persistHealth: true,
-  journalLength: () => workoutController?.getJournal().length,
+  journalLength: () => workoutController?.getJournalLength(),
   runtime: () => readWorkoutRuntimeInfo('workout', appApi.getPackageInfo, deviceInfo, getSystemInfo),
   context: () => {
     let state;
@@ -455,6 +460,14 @@ const PREPARED_FIELDS = [
 let activeWidgets = [];
 let liveWidgets = {};
 
+const planAdapter = createCompactPlanAdapter({ getUnits: () => accountSettings?.units || null });
+
+// The phone answers with a compact plan; it is decoded once and the reply is not kept.
+function planFromReply(replyPayload) {
+  const snapshot = planAdapter.read(replyPayload);
+  return snapshot ? planAdapter.dayPlan(snapshot) : null;
+}
+
 function send(type, payload = {}, options = {}) {
   if (isTearingDown) return Promise.reject(new Error('Workout page closed'));
   if (!widgetInstance || typeof widgetInstance.request !== 'function') {
@@ -462,7 +475,7 @@ function send(type, payload = {}, options = {}) {
   }
   const timeoutMs = options.timeoutMs;
   workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PHONE_REQUEST, { request: type });
-  return withRequestTimeout(widgetInstance.request(createMessage({ type, payload })), timeoutMs ? { timeoutMs } : {
+  return withRequestTimeout(widgetInstance.request(createMessage({ type, payload: withCompactAccept(type, payload) })), timeoutMs ? { timeoutMs } : {
     timeoutMs: PHONE_REQUEST_TIMEOUT_MS,
   }).then((res) => {
     if (isTearingDown) throw new Error('Workout page closed');
@@ -497,7 +510,9 @@ function updateSyncWarning() {
   } else if (status.code === 'conflict') {
     syncWarning = syncConflictMessage(status.detail) || 'Sync conflict';
   } else if (status.code === 'error') {
-    syncWarning = 'Sync needs attention';
+    syncWarning = status.detail === PHONE_UPDATE_REQUIRED_CODE
+      ? PHONE_UPDATE_REQUIRED_MESSAGE
+      : 'Sync needs attention';
   } else {
     syncWarning = null;
   }
@@ -1994,7 +2009,7 @@ function renderReadyScreen(view) {
     diagnosticAction: 'START_WORKOUT',
     text_size: font('title'),
     click_func: () => {
-      if (workoutController.view().totalExercises === 0) return;
+      if (workoutController.getTotalExercises() === 0) return;
       nativePauseReconciler.reset();
       workoutController.startWorkout();
       memoryProbe.probe('start');
@@ -2066,6 +2081,29 @@ function renderStepper({ key, y, height, label, value, valueColor = THEME.textPr
   });
 }
 
+function plateLabelForSet(view, set, loadingEquipment, isResting) {
+  if (!set) return null;
+  const isUnedited = (set.weight === null && set.targetWeight === null)
+    || (Number.isFinite(set.weight) && Number.isFinite(set.targetWeight)
+      && Math.abs(set.weight - set.targetWeight) <= 1e-9);
+  if (isUnedited) {
+    const plan = workoutController?.plan?.() || dayPlan;
+    const exerciseIndex = isResting && view.pending ? view.pending.exerciseIndex : view.currentExerciseIndex;
+    const ex = plan?.exercises?.[exerciseIndex];
+    const list = ex ? (set.isWarmup ? ex.warmupSets : ex.sets) : null;
+    if (Array.isArray(list)) {
+      let planSet = set.setId != null ? list.find((s) => s && s.setId === set.setId) : null;
+      if (!planSet) {
+        const idx = (set.isWarmup ? set.warmupIndex : set.workSetIndex) - 1;
+        if (idx >= 0 && idx < list.length) planSet = list[idx];
+      }
+      // A null label is the phone knowing no equipment: the watch may have kept some of its own.
+      if (planSet && planSet.plateLabel != null) return planSet.plateLabel;
+    }
+  }
+  return formatLoadoutLabel(set.weight, loadingEquipment, view.unit, set.plates, set.targetWeight);
+}
+
 function refreshActiveSetControls() {
   const view = workoutController.view();
   const isResting = view.state === SESSION_STATES.REST && view.rest;
@@ -2075,7 +2113,7 @@ function refreshActiveSetControls() {
   if (!set) return;
   const display = normalizeWorkoutDisplaySettings(accountSettings);
   const weightDisplay = weightStepperDisplay(set.weight, view.unit,
-    formatLoadoutLabel(set.weight, loadingEquipment, view.unit, set.plates, set.targetWeight),
+    plateLabelForSet(view, set, loadingEquipment, isResting),
     display.showPlateBreakdown);
 
   consumeControllerUiChange();
@@ -2169,9 +2207,9 @@ function renderTimedSetScreen(view) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_TAP);
       workoutController.stopTimedSide();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_SAVED);
-      if (workoutDiagnostics.isEnabled()) memoryProbe.probe(`set${workoutController.getWorkoutSetWrites().length}`);
+      if (workoutDiagnostics.isEnabled()) memoryProbe.probe(`set${workoutController.getWorkoutSetWritesCount()}`);
       syncCompletedSets();
-      if (workoutController.view().state === SESSION_STATES.FINISHED) submitWorkout();
+      if (workoutController.state() === SESSION_STATES.FINISHED) submitWorkout();
     }
   }, timer.phase === 'GET_READY' ? 'START_SET' : 'COMPLETE_SET');
 }
@@ -2265,7 +2303,7 @@ function renderActiveSetScreen(view) {
       click_func: () => {
         const skipped = workoutController.skipWarmup();
         controllerUiDirty = true;
-        if (skipped && workoutController.view().state === SESSION_STATES.FINISHED) submitWorkout();
+        if (skipped && workoutController.state() === SESSION_STATES.FINISHED) submitWorkout();
       },
     });
   }
@@ -2303,7 +2341,7 @@ function renderActiveSetScreen(view) {
 
   // Steppers
   const weightDisplay = weightStepperDisplay(set?.weight, view.unit,
-    formatLoadoutLabel(set?.weight, loadingEquipment, view.unit, set?.plates, set?.targetWeight),
+    plateLabelForSet(view, set, loadingEquipment, isResting),
     normalizeWorkoutDisplaySettings(accountSettings).showPlateBreakdown);
   renderStepper({
     key: 'weight',
@@ -2414,7 +2452,7 @@ function renderActiveSetScreen(view) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.SET_SAVED);
       if (workoutDiagnostics.isEnabled()) memoryProbe.probe(`set${workoutController.getWorkoutSetWrites().length}`);
       syncCompletedSets();
-      if (workoutController.view().state === SESSION_STATES.FINISHED) {
+      if (workoutController.state() === SESSION_STATES.FINISHED) {
         submitWorkout();
       }
     },
@@ -2530,7 +2568,7 @@ function renderWorkoutTimerControlsModal(view) {
     diagnosticAction: view.isWorkoutPaused ? 'RESUME' : 'PAUSE',
     click_func: () => {
       // Resume also clears an inferred Zepp pause so a missed native resume never traps the lifter.
-      if (workoutController.view().isWorkoutPaused) workoutController.forceResumeWorkout();
+      if (workoutController.isWorkoutPaused()) workoutController.forceResumeWorkout();
       else workoutController.pauseWorkout();
     },
   });
@@ -2551,7 +2589,7 @@ function renderWorkoutTimerControlsModal(view) {
 
 function canOpenSyncDetails() {
   if (isEditLastSetOpen || isNotesModalOpen || isWorkoutTimerControlsOpen) return false;
-  const state = workoutController?.view().state;
+  const state = workoutController?.state();
   return state === SESSION_STATES.ACTIVE_SET || state === SESSION_STATES.REST ||
     state === SESSION_STATES.FINISHED;
 }
@@ -2649,6 +2687,7 @@ function renderSyncDetailsModal() {
     pendingCount,
     conflictCode: workoutController?.status?.().detail,
   });
+  const needsPhoneUpdate = workoutController?.status?.().detail === PHONE_UPDATE_REQUIRED_CODE;
 
   const statusColor = (details.statusLabel === 'Conflict' || details.statusLabel === 'Recovery')
     ? THEME.yellow
@@ -2677,7 +2716,7 @@ function renderSyncDetailsModal() {
     align_h: align.CENTER_H,
     align_v: align.TOP,
     text_style: text_style.WRAP,
-    text: lastSetEditError || details.description,
+    text: lastSetEditError || (needsPhoneUpdate ? `${PHONE_UPDATE_REQUIRED_MESSAGE}. Sets stay on watch.` : details.description),
   });
 
   const canEdit = workoutController?.canCorrectLastSet?.() || { allowed: false, reason: 'Unavailable' };
@@ -3464,7 +3503,7 @@ function handleExerciseImageChange(_imageUrl, status, failure, origin) {
     redraw();
     return;
   }
-  if ((status === 'ready' || status === 'unavailable') && (workoutController?.view().state === SESSION_STATES.READY || isOverviewOpen)) {
+  if ((status === 'ready' || status === 'unavailable') && (workoutController?.state() === SESSION_STATES.READY || isOverviewOpen)) {
     renderUI();
     return;
   }
@@ -3632,13 +3671,9 @@ function startInitialNetworkLoad() {
     .then(([, currentRes]) => {
       resetConnectionRetry();
       workoutController.markAuthoritativeResponse();
-      const currentWorkout = currentRes.payload?.workout || null;
-      if (currentWorkout) {
-        const plan = workoutToDayPlan(currentWorkout, {
-          units: accountSettings?.units || null,
-          isCurrent: true,
-        });
-        if (!plan || !plan.unit) {
+      const plan = planFromReply(currentRes.payload);
+      if (plan) {
+        if (!plan.unit) {
           throw new Error('Workout has no unit specified');
         }
         dayPlan = plan;
@@ -3656,6 +3691,7 @@ function startInitialNetworkLoad() {
             intervalsPreservedThrough: null,
           },
           persist: true,
+          serverSignature: planAdapter.signature(currentRes.payload, currentRes.payload.plan),
         });
         memoryProbe.probe('plan');
         isBusy = false;
@@ -3666,12 +3702,9 @@ function startInitialNetworkLoad() {
       }
 
       return Promise.all([nextRequest, listRequest]).then(([nextRes, listRes]) => {
-        const nextWorkout = nextRes?.payload?.workout || null;
-        if (nextWorkout) {
-          defaultWorkoutPlan = workoutToDayPlan(nextWorkout, {
-            units: accountSettings?.units || null,
-            isCurrent: false,
-          });
+        const nextPlan = nextRes?.payload ? planFromReply(nextRes.payload) : null;
+        if (nextPlan) {
+          defaultWorkoutPlan = nextPlan;
           defaultWorkoutFetchedAt = Date.now();
         } else {
           defaultWorkoutPlan = null;
@@ -3832,15 +3865,11 @@ function loadDayPlan(week, day) {
 
   send(MESSAGE_TYPES.GET_WORKOUT_NEXT, pick)
     .then((res) => {
-      const rawWorkout = res.payload?.workout || null;
-      if (!rawWorkout) {
+      const plan = planFromReply(res.payload);
+      if (!plan) {
         throw new Error('No workout data returned');
       }
-      const plan = workoutToDayPlan(rawWorkout, {
-        units: accountSettings?.units || null,
-        isCurrent: false,
-      });
-      if (!plan || !plan.unit) {
+      if (!plan.unit) {
         throw new Error('Workout has no unit specified');
       }
       if (!plan.exercises || plan.exercises.length === 0) {
@@ -4040,7 +4069,7 @@ function tick() {
 }
 
 function startClock() {
-  const interval = screen === EXTENSION_SCREENS.SESSION && workoutController?.view().state === SESSION_STATES.REST
+  const interval = screen === EXTENSION_SCREENS.SESSION && workoutController?.state() === SESSION_STATES.REST
     ? TICK_FAST_MS
     : TICK_SLOW_MS;
   if (clockTimer && clockInterval === interval) return;
@@ -4084,11 +4113,7 @@ DataWidget(
         onChange: markControllerUiDirty,
         onStatus: markControllerUiDirty,
         refreshPolicy: createGovernedRefreshPolicy(),
-        mapWorkout: (workout, options) =>
-          workoutToDayPlan(workout, {
-            ...options,
-            units: accountSettings?.units || options?.units || null,
-          }),
+        planAdapter,
       });
 
       const restored = workoutController.restore();

@@ -38,7 +38,7 @@ test('session exposes current and upcoming images across rest and journal recove
 });
 
 test('same-workout adoption retains omitted image metadata but accepts updates and explicit null', () => {
-  const controller = createWorkoutController({ now: () => 1000 });
+  const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => 1000 });
   controller.loadPlan(workoutToDayPlan(workout()));
   controller.startWorkout();
   controller.applyAdoptedSnapshot(workout({}));
@@ -53,6 +53,7 @@ test('same-workout adoption retains omitted image metadata but accepts updates a
 test('startup binding uses the live image value while preserving an omitted value', async () => {
   for (const metadata of [{}, { imageUrl: null }, { imageUrl: '/externalimages/new.png' }]) {
     const controller = createWorkoutController({
+      mapWorkout: workoutToDayPlan,
       now: () => 1000,
       request: async () => ({ payload: { workout: workout(metadata) } }),
     });

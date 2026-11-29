@@ -53,7 +53,7 @@ test('manual and native pause compose without counting paused time', () => {
 });
 test('controller exposes timers and refuses remote finish during partial side', async () => {
   let clock = 1000;
-  const c = createWorkoutController({ now: () => clock });
+  const c = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock });
   c.loadPlan(plan(true));
   c.configureTimedSets({ getReadySeconds: 0 });
   c.startWorkout(); c.startTimedSet();
@@ -134,7 +134,7 @@ test('active timer cannot be navigated away or overwritten by direct completion'
 
 test('timer ticks do not save or notify unless a phase changes', () => {
   let saves = 0; let changes = 0; let clock = 1000;
-  const c = createWorkoutController({ now: () => clock,
+  const c = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock,
     store: { save: () => ++saves }, onChange: () => ++changes });
   c.loadPlan(plan()); c.startWorkout(); c.startTimedSet();
   const initial = [saves, changes];
@@ -149,12 +149,12 @@ test('timer ticks do not save or notify unless a phase changes', () => {
 test('controller durable restore preserves the left result and overlapping pauses', () => {
   let clock = 1000;
   const store = createSessionStore(createMemoryStorageAdapter());
-  const c = createWorkoutController({ store, now: () => clock });
+  const c = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => clock });
   c.loadPlan(plan(true)); c.startWorkout(); c.configureTimedSets({ getReadySeconds: 0 }); c.startTimedSet();
   clock = 31000; c.stopTimedSide();
   clock = 41000; c.pauseTimedSet();
   clock = 42000; c.pauseWorkout();
-  const restored = createWorkoutController({ store, now: () => clock });
+  const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => clock });
   assert.equal(restored.restore().success, true);
   clock = 100000; restored.resumeWorkout();
   assert.equal(restored.view().timedSet.elapsedSeconds, 10);
@@ -165,7 +165,7 @@ test('controller durable restore preserves the left result and overlapping pause
 
 test('active timer snapshot deferral never loses partial side or overwrites a completed set', () => {
   let clock = 1000;
-  const c = createWorkoutController({ now: () => clock });
+  const c = createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock });
   c.loadPlan(plan(true)); c.startWorkout(); c.configureTimedSets({ getReadySeconds: 0 }); c.startTimedSet();
   clock = 31000; c.stopTimedSide();
   c.applyAdoptedSnapshot({ invalid: 'must not be adopted' });

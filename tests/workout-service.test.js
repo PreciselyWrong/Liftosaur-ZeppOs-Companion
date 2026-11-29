@@ -223,10 +223,10 @@ test('direct workout reads deliver all note sources to the watch and retain them
   const service = createWorkoutService({ client });
   for (const result of [await service.getNextWorkout({}), await service.getCurrentWorkout()]) {
     const store = createSessionStore(createMemoryStorageAdapter());
-    const controller = createWorkoutController({ store, now: () => 2000 });
+    const controller = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 2000 });
     controller.loadPlan(workoutToDayPlan(result.workout, { isCurrent: true }));
     controller.applyAdoptedSnapshot(workout);
-    const restored = createWorkoutController({ store, now: () => 2000 });
+    const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 2000 });
     assert.equal(restored.restore().success, true);
     for (const view of [controller.view(), restored.view()]) {
       for (const detail of ['knees out', 'pause at the bottom', 'belt notch 3', 'keep heels down']) {

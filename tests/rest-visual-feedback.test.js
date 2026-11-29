@@ -187,6 +187,7 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     },
     formatActiveSetProgress: () => 'SET 1/3',
     formatLoadoutLabel: () => '60 KG',
+    plateLabelForSet: () => '60 KG',
     formatEditableSetValue: (val) => String(val),
     truncate: (t) => t,
     formatMarqueeText: (t) => t,

@@ -37,6 +37,7 @@ function setup(overrides = {}) {
     ...overrides,
   };
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     now: () => clock,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: async (type) => replies[type](),

@@ -263,6 +263,7 @@ export function projectWorkout(w, mode = 0) {
 }
 
 const REMOTE_SETTINGS_TTL_MS = 600000;
+const MAX_SENT_REVISIONS = 8;
 
 export function createWorkoutService({ client, catalogService, getLocalSettings = null, now = Date.now } = {}) {
   const enrichDetails = createWorkoutDetailsLoader({ client, now });
@@ -271,7 +272,9 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
   let lastFullNextSeq = null;
   let lastFull = null;
   let lastCompactNext = null;
-  let lastCompact = null;
+  // What each compact plan sent held: the watch names the revision it applied, and only a revision
+  // that matches the entries and details of the plan now being sent proves it can do without them.
+  const sentRevisions = new Map();
 
   function clearRemoteSettings() {
     settingsGen += 1;
@@ -287,11 +290,29 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
     lastFullNextSeq = null;
     lastFull = null;
     lastCompactNext = null;
-    lastCompact = null;
+    sentRevisions.clear();
   }
 
-  function buildCompact(workout, isCurrent) {
-    const plan = encodeCompactPlan(workoutToDayPlan(workout, { isCurrent }));
+  function rememberRevision(rev, startTime, seq, detailsHash) {
+    if (!Number.isFinite(startTime) || seq === null) return;
+    sentRevisions.delete(rev);
+    sentRevisions.set(rev, { startTime, seq, detailsHash });
+    if (sentRevisions.size > MAX_SENT_REVISIONS) sentRevisions.delete(sentRevisions.keys().next().value);
+  }
+
+  // The account unit wins over the unit of the first weighted set, as when the watch mapped raw workouts.
+  async function accountUnits() {
+    try {
+      const settings = await loadRemoteSettings();
+      return settings && settings.units ? settings.units : null;
+    } catch {
+      // The plan then takes the unit of its own sets; the watch gets its settings with its own request.
+      return null;
+    }
+  }
+
+  async function buildCompact(workout, isCurrent) {
+    const plan = encodeCompactPlan(workoutToDayPlan(workout, { isCurrent, units: await accountUnits() }));
     const rev = workoutSignature(plan);
     const detailsHash = workoutSignature(plan.d || null);
     plan.rev = rev;
@@ -330,7 +351,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
           lastCompactNext = null;
           return { plan: null };
         }
-        const { plan, detailsHash } = buildCompact(w, false);
+        const { plan, detailsHash } = await buildCompact(w, false);
         lastCompactNext = seq !== null ? { seq, detailsHash } : null;
         return { plan };
       }
@@ -346,22 +367,21 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
         const full = await attachEquipment(await enrichDetails(raw));
         const fw = full.workout;
         const fullSeq = entrySequenceKey(fw);
-        const { plan, rev, detailsHash } = buildCompact(fw, true);
+        const { plan, rev, detailsHash } = await buildCompact(fw, true);
         if (options.includeSignature && typeof options.signature === 'string' && options.signature === rev) {
           return { unchanged: true };
         }
+        const applied = sentRevisions.get(options.signature);
         const canOmitDetails = Boolean(
           Number.isFinite(options.knownStartTime)
           && fw.startTime === options.knownStartTime
           && fullSeq !== null
-          && lastCompact
-          && lastCompact.startTime === fw.startTime
-          && lastCompact.seq === fullSeq
-          && lastCompact.detailsHash === detailsHash
+          && applied
+          && applied.startTime === fw.startTime
+          && applied.seq === fullSeq
+          && applied.detailsHash === detailsHash
         );
-        if (Number.isFinite(fw.startTime) && fullSeq !== null) {
-          lastCompact = { startTime: fw.startTime, seq: fullSeq, detailsHash };
-        }
+        rememberRevision(rev, fw.startTime, fullSeq, detailsHash);
         if (canOmitDetails) delete plan.d;
         return { plan };
       }
@@ -409,7 +429,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
         const full = await attachEquipment(await enrichDetails(raw));
         const fw = full.workout;
         const seq = entrySequenceKey(fw);
-        const { plan, detailsHash } = buildCompact(fw, true);
+        const { plan, rev, detailsHash } = await buildCompact(fw, true);
         const sameAsNext = Boolean(
           Number.isFinite(fw.startTime)
           && seq !== null
@@ -418,11 +438,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
           && lastCompactNext.detailsHash === detailsHash
         );
         lastCompactNext = null;
-        if (Number.isFinite(fw.startTime) && seq !== null) {
-          lastCompact = { startTime: fw.startTime, seq, detailsHash };
-        } else {
-          lastCompact = null;
-        }
+        rememberRevision(rev, fw.startTime, seq, detailsHash);
         if (sameAsNext) delete plan.d;
         return { plan };
       }

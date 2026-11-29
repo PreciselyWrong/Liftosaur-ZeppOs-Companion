@@ -16,6 +16,7 @@ async function startedWorkout() {
   const store = createSessionStore(createMemoryStorageAdapter());
   const notices = [];
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store,
     request: link.request,
     onChange: () => notices.push('change'),

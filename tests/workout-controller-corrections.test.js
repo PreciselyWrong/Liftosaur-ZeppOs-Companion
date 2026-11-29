@@ -42,7 +42,7 @@ function fixture() {
       return { payload: { workout: snapshot } };
     }
   };
-  const makeController = () => createWorkoutController({ now: () => clock, store, request });
+  const makeController = () => createWorkoutController({ mapWorkout: workoutToDayPlan, now: () => clock, store, request });
   const controller = makeController();
   controller.loadPlan(workoutToDayPlan(remote), { sync: { mode: 'DIRECT', startConfirmed: true } });
   controller.startWorkout();

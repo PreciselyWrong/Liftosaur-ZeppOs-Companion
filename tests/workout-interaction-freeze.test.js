@@ -7,6 +7,7 @@ import { createWorkoutDiagnostics, WORKOUT_DIAGNOSTIC_CODES as C, WORKOUT_DIAGNO
 import { createWorkoutController } from '../shared/workout-controller.js';
 import { SESSION_STATES } from '../shared/workout-session.js';
 import { createSessionStore, createMemoryStorageAdapter } from '../shared/session-storage.js';
+import { workoutToDayPlan } from '../shared/workout-api-plan.js';
 
 const sources = Object.fromEntries(['workout', 'companion'].map(product => [product,
   readFileSync(new URL(`../${product === 'workout' ? 'data-widget' : 'page'}/common/index.js`, import.meta.url), 'utf8'),
@@ -58,6 +59,7 @@ function renderer(product, setsCount = 2) {
   const sessionStore = createSessionStore(createMemoryStorageAdapter());
   const store = { ...sessionStore, save(data) { calls.push('journal'); return sessionStore.save(data); } };
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store, now: () => 1000,
     onChange() { env.controllerUiDirty = true; },
   });
@@ -206,7 +208,7 @@ for (const product of Object.keys(sources)) {
     f.tap(button);
     assert.equal(f.controller.getWorkoutSetWrites().length, 1);
     assert.equal(f.finishRequests, setsCount === 1 ? 1 : 0);
-    const restored = createWorkoutController({ store: f.store, now: () => 1000 });
+    const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store: f.store, now: () => 1000 });
     assert.equal(restored.restore().success, true);
     assert.equal(restored.getWorkoutSetWrites().length, 1);
     assert.equal(restored.view().state, expected);

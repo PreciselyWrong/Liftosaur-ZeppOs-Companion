@@ -171,6 +171,7 @@ test('unchanged poll returns a tiny unchanged reply and watch keeps state, while
 
   let clock = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => clock,
@@ -238,6 +239,7 @@ test('backwards compatibility: old watch gets full reply and old phone works wit
   let clock = 1_000_000;
   const fullWorkout = makeRealisticWorkout(1_000_000);
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => clock,
     request: async (type) => {
@@ -297,6 +299,7 @@ test('strips unread fields on initial load and omits preserved metadata on refre
 
   let clock = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => clock,
@@ -458,6 +461,7 @@ test('mid-workout exercise add, remove, and reorder deliver full metadata for ev
 
     let clock = 1_000_000;
     const controller = createWorkoutController({
+      mapWorkout: workoutToDayPlan,
       store: createSessionStore(createMemoryStorageAdapter()),
       request: link.request,
       now: () => clock,
@@ -528,6 +532,7 @@ test('mid-workout exercise swap (same entryId, different exerciseId) replaces eq
 
   let clock = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => clock,
@@ -604,6 +609,7 @@ test('watch requests a full reply on next poll if a slim refresh had structural 
 
   let pollNum = 0;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     now: () => clock,
     request: async (type, payload) => {
@@ -778,6 +784,7 @@ test('adoptCurrentWorkout stores phone-provided signature so the first poll retu
 
   let clock = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => clock,
@@ -809,6 +816,7 @@ test('clearing session notes on the phone clears them on the watch during slim r
 
   let clock = 1_000_000;
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => clock,

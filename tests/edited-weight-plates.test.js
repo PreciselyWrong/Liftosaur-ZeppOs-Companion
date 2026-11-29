@@ -231,6 +231,7 @@ async function controllerThroughPhone(workout, account) {
   const link = createPhoneLink(cloud);
   link.setAuto(true);
   const controller = createWorkoutController({
+    mapWorkout: workoutToDayPlan,
     store: createSessionStore(createMemoryStorageAdapter()),
     request: link.request,
     now: () => 1_000_000,
