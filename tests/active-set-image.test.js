@@ -45,6 +45,7 @@ function renderSetScreen(product, { resting, warmup, imageStatus }) {
     ...watchLayout,
     normalizeWorkoutDisplaySettings, weightStepperDisplay, normalizeExerciseImages, exerciseDisplayImageUrl,
     isPurpleRestRing, darkenColor,
+    memoryGovernor: { allowsImageDecode: () => true, allowsDecorativeHalos: () => true, showsLowMemoryChip: () => false },
     accountSettings: { exerciseImages: true },
     THEME: { bg: 0, card: 1, cardActive: 2, primaryLight: 3, textPrimary: 4, textSecondary: 5, success: 6 },
     widget: { BUTTON: 'button', TEXT: 'text', IMG: 'img', FILL_RECT: 'fill_rect' },

@@ -156,7 +156,8 @@ async function runWidgetScenario({ diagnosticsEnabled }) {
   watch.clock.advance(100);
   await flush();
 
-  const memLinesBeforeTap = logs.filter((l) => l.startsWith('[lifto-mem]')).length;
+  const isProbeLine = (l) => l.startsWith('[lifto-mem]') && !l.startsWith('[lifto-mem] level ');
+  const memLinesBeforeTap = logs.filter(isProbeLine).length;
   // Complete first set (without failing fs yet)
   const completeBtn = watch.screen.widgets.find((w) => w.visible && typeof w.props.click_func === 'function' && String(w.props.text ?? '').includes('Done'));
   assert.ok(completeBtn, `Done button should be visible among ${JSON.stringify(watch.screen.texts())}`);
@@ -165,7 +166,7 @@ async function runWidgetScenario({ diagnosticsEnabled }) {
   watch.clock.advance(1500);
   await flush();
 
-  const afterSetLines = logs.filter((l) => l.startsWith('[lifto-mem]'));
+  const afterSetLines = logs.filter(isProbeLine);
 
   // Now fail session file writes to trigger save-failed on the next set
   fs.openSync = () => -12;
@@ -185,7 +186,7 @@ async function runWidgetScenario({ diagnosticsEnabled }) {
   await flush();
 
   return {
-    memLines: logs.filter((l) => l.startsWith('[lifto-mem]')),
+    memLines: logs.filter(isProbeLine),
     afterSetLines: afterSetLines.slice(memLinesBeforeTap),
   };
 }

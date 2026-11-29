@@ -79,6 +79,7 @@ function fixture() {
     console: { log() {} }, Date,
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
     widgetPlan: null, widgetSpecs: new Map(), plannedBuild: false, controllerChanges: 0,
+    memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
   };
   vm.createContext(env);
   const functions = ['loadDisplaySettings', 'selectedScreenOnDuration', 'applyDisplayHold',

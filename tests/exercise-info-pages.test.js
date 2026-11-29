@@ -220,6 +220,7 @@ for (const product of ['page', 'data-widget']) {
       let accountSettings = { exerciseImages: true };
       let imageState = { status: 'loading', src: null };
       const exerciseImages = { get: () => imageState };
+      const memoryGovernor = { allowsImageDecode: () => true };
       const normalizeExerciseImages = value => value === true;
       const prop = { VISIBLE: 'visible', MORE: 'more' };
       const widget = { IMG: 'image' };
@@ -363,6 +364,7 @@ for (const product of ['page', 'data-widget']) {
       let accountSettings = { exerciseImages: true };
       let imageState = { status: 'loading', src: null };
       const exerciseImages = { get: () => imageState };
+      const memoryGovernor = { allowsImageDecode: () => true };
       const normalizeExerciseImages = value => value === true;
       const prop = { VISIBLE: 'visible', MORE: 'more' };
       const widget = { IMG: 'image' };

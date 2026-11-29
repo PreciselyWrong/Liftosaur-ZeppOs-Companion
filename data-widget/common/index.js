@@ -15,10 +15,10 @@ import {
   getRestRingStartAngle,
   darkenColor,
   isPurpleRestRing,
-  getChangedFieldTextColor,
-  startRestPulseAnimation,
   stopRestPulseAnimation,
 } from '../../shared/rest-visual.js';
+import { createMemoryGovernor, MEMORY_LEVELS } from '../../shared/memory-governor.js';
+import { createWorkoutRefreshPolicy, PASSIVE_REFRESH_INTERVAL_MS } from '../../shared/workout-refresh-policy.js';
 import { createWidget, deleteWidget, redraw, widget, align, text_style, prop, sport_data, edit_widget_group_type, anim_status } from '@zos/ui';
 import { px } from '@zos/utils';
 import { getDeviceInfo, SCREEN_SHAPE_ROUND } from '@zos/device';
@@ -161,9 +161,18 @@ const legacySession = deviceStorage
 const sessionStore = createSessionStore(
   // The always-on health summary keeps the duration of each session write.
   createWatchFileAdapter(watchFiles, { onWrite: (ms, bytes) => workoutDiagnostics.notePersist(ms, bytes) }),
-  { legacy: legacySession, prefix: 'lifto-ext-session' }
+  {
+    legacy: legacySession,
+    prefix: 'lifto-ext-session',
+    isMemoryLow: () => !memoryGovernor.allowsWholePlanRewrite(),
+  }
 );
 const diagnosticsStorage = createFileDiagnosticsStorage(watchFiles);
+const appendDiagnosticsLines = diagnosticsStorage.appendLines;
+diagnosticsStorage.appendLines = (lines) => {
+  if (!memoryGovernor.allowsDiagnosticsLineWrites()) return;
+  return appendDiagnosticsLines(lines);
+};
 try {
   // Reports used to share LocalStorage with the session; dropping that copy keeps each set save small.
   if (deviceStorage && deviceStorage.getItem(WORKOUT_DIAGNOSTICS_KEY) != null) deviceStorage.removeItem(WORKOUT_DIAGNOSTICS_KEY);
@@ -203,6 +212,61 @@ try {
   timeSensor = new Time();
 } catch (err) {
   console.log('[lifto-ext] time sensor unavailable');
+}
+
+const memoryGovernor = createMemoryGovernor({
+  readMemory: () => workoutDiagnostics.noteMemory(readWorkoutMemory(appApi.getPackageInfo, appApi.getPerformance)),
+  onLevelChange: (next, previous, reading) => {
+    const free = reading && Number.isFinite(reading.systemTotal) && Number.isFinite(reading.systemUsed)
+      ? reading.systemTotal - reading.systemUsed
+      : 'unknown';
+    console.log(`[lifto-mem] level ${previous} -> ${next} free=${free}`);
+    if (!memoryGovernor.allowsImagePreload()) exerciseImages?.pausePreload();
+    if (memoryGovernor.shouldDropCachedDetails()) {
+      if (screen === EXTENSION_SCREENS.SESSION) clearBrowseState();
+      if (!isNotesModalOpen) {
+        activeNotesTitle = '';
+        activeNotesContent = '';
+        activeNotesImageUrl = null;
+      }
+    }
+    const wasBlocked = previous === MEMORY_LEVELS.RED || previous === MEMORY_LEVELS.CRITICAL;
+    const nowAllowed = next === MEMORY_LEVELS.GREEN || next === MEMORY_LEVELS.AMBER;
+    if (wasBlocked && nowAllowed) exerciseImages?.clearLowMemoryFailures?.();
+    if (wasBlocked !== !nowAllowed || next === MEMORY_LEVELS.CRITICAL || previous === MEMORY_LEVELS.CRITICAL) {
+      scheduleRenderUI();
+    }
+  },
+});
+function createGovernedRefreshPolicy() {
+  const base = createWorkoutRefreshPolicy();
+  let lastAllowedAt = null;
+  let requested = false;
+  return {
+    request() {
+      requested = true;
+      base.request();
+    },
+    beginPoll(opts) {
+      if (!memoryGovernor.allowsPolling()) return false;
+      const mult = memoryGovernor.pollIntervalMultiplier();
+      const now = Date.now();
+      if (!requested && mult > 1 && lastAllowedAt !== null && now - lastAllowedAt < PASSIVE_REFRESH_INTERVAL_MS * mult) {
+        return false;
+      }
+      if (!base.beginPoll(opts)) return false;
+      lastAllowedAt = now;
+      requested = false;
+      return true;
+    },
+    markSuccess() { base.markSuccess(); },
+    markFailure() { base.markFailure(); },
+    markAuthoritativeResponse() {
+      lastAllowedAt = Date.now();
+      requested = false;
+      base.markAuthoritativeResponse();
+    },
+  };
 }
 
 let vibrator = null;
@@ -373,6 +437,20 @@ let clockInterval = null;
 let lastRenderedState = null;
 let lastRenderedSecond = null;
 let lastRenderedClock = null;
+let lastClockCheckSec = null;
+let lastPollTickAt = 0;
+let lastHaloRestSecond = null;
+let cachedClockHour = null;
+let cachedClockMinute = null;
+let cachedClockLabel = '';
+
+const ACTION_MARKER = () => {};
+const PREPARED_FIELDS = [
+  ['exercise', 'exerciseTitle'],
+  ['weight', 'weight-value'],
+  ['reps', 'reps-value'],
+  ['rpe', 'rpe-value'],
+];
 
 let activeWidgets = [];
 let liveWidgets = {};
@@ -640,13 +718,25 @@ function addRawWidget(type, props, extra = {}) {
   return createSpecWidget(spec);
 }
 
-function createSpecWidget(spec) {
+function createSpecWidget(spec, retainSpec = false) {
   const w = createWidget(spec.type, spec.props);
   // A transparent label lets taps through to the widgets under it.
   if (spec.key) w.setEnable(false);
   spec.widget = w;
   activeWidgets.push(w);
-  widgetSpecs.set(w, spec);
+  if (retainSpec || plannedBuild) {
+    // Drop dead undefined entries and swap per-button closures for one shared marker once created.
+    const props = spec.props;
+    if (props) {
+      for (const k in props) {
+        if (props[k] === undefined) delete props[k];
+      }
+      if (typeof props.click_func === 'function' && typeof ACTION_MARKER === 'function') {
+        props.click_func = ACTION_MARKER;
+      }
+    }
+    widgetSpecs.set(w, spec);
+  }
   return w;
 }
 
@@ -687,21 +777,21 @@ function addWidget(type, props) {
 function addLiveLabel(key, props) {
   const fitted = LAYOUT.fit(props);
   const w = addRawWidget(widget.BUTTON, fitted);
-  liveWidgets[key] = { widget: w, props: { ...fitted } };
+  liveWidgets[key] = { widget: w, props: fitted };
   return w;
 }
 
 function addLiveButton(key, props) {
   const fitted = LAYOUT.fit(props);
   const w = addActionWidget(fitted);
-  liveWidgets[key] = { widget: w, props: { ...fitted } };
+  liveWidgets[key] = { widget: w, props: fitted };
   return w;
 }
 
 function addTransparentLabel(key, props) {
   const fitted = LAYOUT.fit(props);
   const w = addRawWidget(widget.TEXT, fitted, { key });
-  liveWidgets[key] = { widget: w, props: { ...fitted } };
+  liveWidgets[key] = { widget: w, props: fitted };
   return w;
 }
 
@@ -753,6 +843,14 @@ function updateLiveWidget(key, changes) {
   if (isTearingDown || isPaused || !hasBuilt) return false;
   const entry = liveWidgets[key];
   if (!entry) return true;
+  let hasDiff = false;
+  for (const property in changes) {
+    if (entry.props[property] !== changes[property]) {
+      hasDiff = true;
+      break;
+    }
+  }
+  if (!hasDiff) return true;
   try {
     setWidgetProps(entry.widget, entry.props, changes);
     return true;
@@ -783,8 +881,21 @@ function planScreen() {
 }
 
 function adoptPlan(plan) {
-  for (const key in plan.live) plan.live[key].widget = plan.live[key].widget.widget;
-  for (const halo of plan.halo) halo.widget = halo.widget.widget;
+  for (const key in plan.live) {
+    const entry = plan.live[key];
+    const native = entry.widget.widget;
+    entry.widget = native;
+    if (key !== 'actionButton' && key !== 'clockTarget') {
+      const spec = widgetSpecs.get(native);
+      if (spec) entry.props = spec.props;
+    }
+  }
+  for (const halo of plan.halo) {
+    const native = halo.widget.widget;
+    halo.widget = native;
+    const spec = widgetSpecs.get(native);
+    if (spec) halo.props = spec.props;
+  }
   liveWidgets = plan.live;
   restHaloWidgets = plan.halo;
 }
@@ -817,7 +928,7 @@ function updateScreenInPlace(plan) {
 }
 
 function buildPlannedScreen(plan) {
-  for (const spec of plan.widgets) createSpecWidget(spec);
+  for (const spec of plan.widgets) createSpecWidget(spec, true);
   adoptPlan(plan);
   if (plan.pulse) startRestBezelPulse();
   plannedBuild = true;
@@ -827,12 +938,20 @@ function currentClockLabel() {
   if (!timeSensor) return '';
   try {
     const minutes = timeSensor.getMinutes();
-    const mm = minutes < 10 ? `0${minutes}` : String(minutes);
     const hour = timeSensor.getFormatHour();
+    const hours24 = timeSensor.getHours();
+    if (minutes === cachedClockMinute && hours24 === cachedClockHour && cachedClockLabel) {
+      return cachedClockLabel;
+    }
+    const mm = minutes < 10 ? `0${minutes}` : String(minutes);
     const is12h =
       typeof TIME_HOUR_FORMAT_12 === 'number' && timeSensor.getHourFormat() === TIME_HOUR_FORMAT_12;
-    if (is12h) return `${hour}:${mm} ${timeSensor.getHours() < 12 ? 'AM' : 'PM'}`;
-    return `${hour < 10 ? `0${hour}` : hour}:${mm}`;
+    cachedClockMinute = minutes;
+    cachedClockHour = hours24;
+    cachedClockLabel = is12h
+      ? `${hour}:${mm} ${hours24 < 12 ? 'AM' : 'PM'}`
+      : `${hour < 10 ? `0${hour}` : hour}:${mm}`;
+    return cachedClockLabel;
   } catch (err) {
     timeSensor = null;
     return '';
@@ -859,10 +978,9 @@ function renderClock() {
   const sync = workoutController?.sync() || {};
   const writes = workoutController?.getWorkoutSetWrites?.() || [];
   const pendingCount = workoutController?.getPendingSetCount?.();
-  const label = [
-    currentClockLabel(),
-    recordingLabel(sync, writes.length, pendingCount),
-  ].filter(Boolean).join(' | ');
+  const timeText = currentClockLabel();
+  const recText = recordingLabel(sync, writes.length, pendingCount);
+  const label = timeText && recText ? `${timeText} | ${recText}` : (timeText || recText);
   if (!label) return;
   lastRenderedClock = label;
   const props = {
@@ -884,10 +1002,9 @@ function updateClock() {
   const sync = workoutController?.sync() || {};
   const writes = workoutController?.getWorkoutSetWrites?.() || [];
   const pendingCount = workoutController?.getPendingSetCount?.();
-  const label = [
-    currentClockLabel(),
-    recordingLabel(sync, writes.length, pendingCount),
-  ].filter(Boolean).join(' | ');
+  const timeText = currentClockLabel();
+  const recText = recordingLabel(sync, writes.length, pendingCount);
+  const label = timeText && recText ? `${timeText} | ${recText}` : (timeText || recText);
   if (!label || label === lastRenderedClock) return;
   lastRenderedClock = label;
   // An acknowledged set changes only this label; the open Sync status modal shows the same count.
@@ -906,7 +1023,9 @@ function openNotes(title, content, imageUrl = null) {
   activeNotesImageUrl = exerciseDisplayImageUrl(imageUrl);
   notesImageWidget = null;
   notesModalHasImage = Boolean(currentNotesPages()[0]?.image);
-  exerciseImages?.load(activeNotesImageUrl, { retry: true, priority: true });
+  if (memoryGovernor.allowsImageDecode()) {
+    exerciseImages?.load(activeNotesImageUrl, { retry: true, priority: true });
+  }
   isNotesModalOpen = true;
   scheduleRenderUI();
 }
@@ -1074,47 +1193,61 @@ function updateRestBezelAndHalo(rest) {
   const baseColor = restStatusColor(rest);
   const startAngle = rest?.isOvertime ? -90 : getRestRingStartAngle(rest);
   const bezel = liveWidgets.restBezel;
-  const bezelChanges = {};
-  if (bezel?.props.color !== baseColor) bezelChanges.color = baseColor;
-  if (!LAYOUT.isFitted && bezel?.props.start_angle !== startAngle) bezelChanges.start_angle = startAngle;
-  if (Object.keys(bezelChanges).length && !updateLiveWidget('restBezel', bezelChanges)) {
-    controllerUiDirty = true;
-  }
-  for (let i = 1; i < restHaloWidgets.length; i++) {
-    const h = restHaloWidgets[i];
-    const color = darkenColor(baseColor, h.factor);
-    const changes = {};
-    if (h.props.color !== color) changes.color = color;
-    if (!LAYOUT.isFitted && h.props.start_angle !== startAngle) changes.start_angle = startAngle;
-    if (Object.keys(changes).length && !updateLiveWidget(`restHalo_${i}`, changes)) {
+  const bezelColorChanged = bezel && bezel.props.color !== baseColor;
+  const bezelAngleChanged = !LAYOUT.isFitted && bezel && bezel.props.start_angle !== startAngle;
+  if (bezelColorChanged || bezelAngleChanged) {
+    const bezelChanges = {};
+    if (bezelColorChanged) bezelChanges.color = baseColor;
+    if (bezelAngleChanged) bezelChanges.start_angle = startAngle;
+    if (!updateLiveWidget('restBezel', bezelChanges)) {
       controllerUiDirty = true;
     }
   }
+  // Halos stay static (no alpha animation) and update their arc at most once per rest second.
+  const restSecond = rest && Number.isFinite(rest.remaining) ? Math.floor(rest.remaining) : null;
+  const allowHaloAngle = !LAYOUT.isFitted
+    && (typeof lastHaloRestSecond === 'undefined' || restSecond !== lastHaloRestSecond || Boolean(rest?.isOvertime));
+  for (let i = 1; i < restHaloWidgets.length; i++) {
+    const h = restHaloWidgets[i];
+    const color = darkenColor(baseColor, h.factor);
+    const colorChanged = h.props.color !== color;
+    const angleChanged = allowHaloAngle && h.props.start_angle !== startAngle;
+    if (colorChanged || angleChanged) {
+      const changes = {};
+      if (colorChanged) changes.color = color;
+      if (angleChanged) changes.start_angle = startAngle;
+      if (!updateLiveWidget(`restHalo_${i}`, changes)) {
+        controllerUiDirty = true;
+      }
+    }
+  }
+  if (typeof lastHaloRestSecond !== 'undefined') lastHaloRestSecond = restSecond;
   if (rest?.isPaused) {
     stopRestBezelAnimation();
-  } else if (!restPulseAttempted && restHaloWidgets.length > 0) {
-    startRestBezelPulse();
   }
 }
 
 function startRestBezelPulse() {
+  // Workout extension keeps rest halos static to avoid 5x 20 fps native alpha animations on the 3 MiB heap.
   restPulseAttempted = true;
-  // A planned screen pulses once its widgets exist.
-  if (widgetPlan) widgetPlan.pulse = true;
-  else restPulseAnimHandles = startRestPulseAnimation(restHaloWidgets.map((h) => h.widget), prop);
 }
 
 function renderRestBezel(rest) {
   if (!widgetPlan) stopRestBezelAnimation();
   restHaloWidgets = [];
 
+  const includeHalos = memoryGovernor.allowsDecorativeHalos();
   const { layers } = createRestHaloLayers({
     width: W,
     height: H,
     isFitted: LAYOUT.isFitted,
+    includeHalos,
   });
   const baseColor = restStatusColor(rest);
   const startAngle = rest?.isOvertime ? -90 : getRestRingStartAngle(rest);
+  if (typeof lastHaloRestSecond !== 'undefined') {
+    lastHaloRestSecond = rest && Number.isFinite(rest.remaining) ? Math.floor(rest.remaining) : null;
+  }
 
   for (const layer of layers) {
     const layerColor = darkenColor(baseColor, layer.factor);
@@ -1139,8 +1272,6 @@ function renderRestBezel(rest) {
       liveWidgets[`restHalo_${layer.index}`] = { widget: nativeWidget, props };
     }
   }
-
-  if (!rest?.isPaused) startRestBezelPulse();
 }
 
 function updatePreparedRestVisuals(view) {
@@ -1157,13 +1288,18 @@ function updatePreparedRestVisuals(view) {
     activeWidgets = activeWidgets.filter(item => item !== previousWidget);
     widgetSpecs.delete(previousWidget);
   }
-  for (const field of ['exercise', 'weight', 'reps', 'rpe']) {
-    const key = field === 'exercise' ? 'exerciseTitle' : `${field}-value`;
-    const color = getChangedFieldTextColor({
-      isChanged: view.pending?.changes[field], isResting: true, rest: view.rest,
-      primaryColor: THEME.primaryLight, normalColor: THEME.textPrimary,
-    });
-    if (liveWidgets[key] && liveWidgets[key].props.color !== color) {
+  const purple = isPurpleRestRing({ isResting: true, rest: view.rest });
+  const changes = view.pending?.changes;
+  const fields = typeof PREPARED_FIELDS !== 'undefined'
+    ? PREPARED_FIELDS
+    : [['exercise', 'exerciseTitle'], ['weight', 'weight-value'], ['reps', 'reps-value'], ['rpe', 'rpe-value']];
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i][0];
+    const key = fields[i][1];
+    const entry = liveWidgets[key];
+    if (!entry) continue;
+    const color = purple && changes?.[field] ? THEME.primaryLight : THEME.textPrimary;
+    if (entry.props.color !== color) {
       if (!updateLiveWidget(key, { color })) controllerUiDirty = true;
     }
   }
@@ -1680,7 +1816,8 @@ function renderReadyScreen(view) {
 
   const ready = readyExercisePage(view.overviewExercises, readyPage);
   const { exercises, page, totalPages } = ready;
-  const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages);
+  const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages)
+    && memoryGovernor.allowsImageDecode();
   readyPage = page;
 
   addWidget(widget.FILL_RECT, {
@@ -1971,7 +2108,7 @@ let timedAlertIdentity = null;
 function addLiveShape(key, props) {
   const fitted = LAYOUT.fit(props);
   const nativeWidget = addRawWidget(widget.FILL_RECT, fitted);
-  liveWidgets[key] = { widget: nativeWidget, props: { ...fitted } };
+  liveWidgets[key] = { widget: nativeWidget, props: fitted };
 }
 
 function renderTimedSetScreen(view) {
@@ -2288,6 +2425,7 @@ function renderPreparationImage(apiImageUrl, { fromFlashOnly = false } = {}) {
   // Returns whether the image owns the header corner. Prepare keeps it while the image loads, so Skip does
   // not jump; the set screen draws only an image already in flash and never asks the phone.
   if (!normalizeExerciseImages(accountSettings?.exerciseImages)) return false;
+  if (!memoryGovernor.allowsImageDecode()) return false;
   const imageUrl = exerciseDisplayImageUrl(apiImageUrl);
   if (!imageUrl) return false;
   if (!fromFlashOnly) {
@@ -2700,7 +2838,8 @@ function renderOverviewScreen(view) {
   });
 
   const all = view.overviewExercises || [];
-  const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages);
+  const imagesEnabled = normalizeExerciseImages(accountSettings?.exerciseImages)
+    && memoryGovernor.allowsImageDecode();
   const totalPages = Math.max(1, Math.ceil(all.length / OVERVIEW_PAGE_SIZE));
   if (overviewPage >= totalPages) overviewPage = totalPages - 1;
   if (overviewPage < 0) overviewPage = 0;
@@ -2887,8 +3026,9 @@ function renderOverviewScreen(view) {
 
 function updateNotesImage() {
   if (!isNotesModalOpen) return;
-  const enabled = normalizeExerciseImages(accountSettings?.exerciseImages);
-  const image = exerciseImages?.get(activeNotesImageUrl);
+  const enabled = normalizeExerciseImages(accountSettings?.exerciseImages)
+    && memoryGovernor.allowsImageDecode();
+  const image = enabled ? exerciseImages?.get(activeNotesImageUrl) : null;
   const pages = exerciseInfoPages(activeNotesContent, enabled, activeNotesImageUrl, image?.status);
   const imagePage = Boolean(pages[notesPage]?.image && notesPage === 0 && image?.status === 'ready');
   notesImageWidget?.setProperty(prop.VISIBLE, false);
@@ -2912,8 +3052,10 @@ function updateNotesImage() {
 }
 
 function currentNotesPages() {
-  return exerciseInfoPages(activeNotesContent, normalizeExerciseImages(accountSettings?.exerciseImages),
-    activeNotesImageUrl, exerciseImages?.get(activeNotesImageUrl)?.status);
+  const enabled = normalizeExerciseImages(accountSettings?.exerciseImages)
+    && memoryGovernor.allowsImageDecode();
+  return exerciseInfoPages(activeNotesContent, enabled,
+    activeNotesImageUrl, enabled ? exerciseImages?.get(activeNotesImageUrl)?.status : 'unavailable');
 }
 
 function moveNotesPage(delta) {
@@ -3133,7 +3275,7 @@ function renderDiscardConfirmation() {
 function renderFinishSwipeHint() {
   // A text widget leaves the native Workout swipe entirely in Zepp's control.
   const props = LAYOUT.fit({
-    x: px(130), y: px(348), w: px(60), h: px(58),
+    x: px(-1), y: px(348), w: px(60), h: px(58),
     color: THEME.primaryPale, text_size: font('timer'),
     align_h: align.CENTER_H, align_v: align.CENTER_V,
     text_style: text_style.NONE, text: '>>',
@@ -3373,11 +3515,27 @@ function canPlanScreen() {
     && !discardConfirmationRequested && !phoneRequiredReason && !isNotesModalOpen && !isOverviewOpen;
 }
 
+function renderLowMemoryChip() {
+  addWidget(widget.BUTTON, {
+    x: px(170),
+    y: px(16),
+    w: px(140),
+    h: px(22),
+    radius: px(11),
+    normal_color: 0x3a1a1a,
+    press_color: 0x3a1a1a,
+    color: THEME.orange,
+    text_size: px(16),
+    text: 'Low memory',
+  });
+}
+
 function drawScreen() {
   // Full-screen background
   addRawWidget(widget.FILL_RECT, { x: 0, y: 0, w: W, h: H, color: THEME.bg });
   renderClockTarget();
   renderScreen();
+  if (memoryGovernor.showsLowMemoryChip()) renderLowMemoryChip();
   // Keep the transparent footer above perimeter effects and outside action targets.
   renderClock();
 }
@@ -3406,7 +3564,9 @@ function renderScreen() {
     if (isBusy) return renderLoadingScreen();
     // The day Home offers is the likeliest pick: its images reach the flash cache while the lifter
     // decides, instead of 2 to 3 s after the day opens. The image client keeps one transfer at a time.
-    if (defaultWorkoutPlan?.exercises) exerciseImages?.preload(defaultWorkoutPlan.exercises.map((exercise) => exercise?.imageUrl));
+    if (defaultWorkoutPlan?.exercises && memoryGovernor.allowsImagePreload()) {
+      exerciseImages?.preload(defaultWorkoutPlan.exercises.map((exercise) => exercise?.imageUrl));
+    }
     return renderHomeScreen();
   }
   if (screen === EXTENSION_SCREENS.PROGRAMS) return renderProgramsScreen();
@@ -3425,10 +3585,13 @@ function renderScreen() {
 
   lastRenderedState = view.state;
   lastRenderedSecond = view.rest ? view.rest.remaining : view.elapsedSeconds;
-  // The day's images fill the flash cache while the lifter is idle; a set under way stops it.
+  // The day's images fill the flash cache while the lifter is idle; a set under way or Amber+ memory stops it.
   const imagePreload = exerciseImagePreloadFor(view);
-  if (imagePreload?.pause) exerciseImages?.pausePreload();
-  else if (imagePreload) exerciseImages?.preload(imagePreload.urls);
+  if (imagePreload?.pause || !memoryGovernor.allowsImagePreload()) {
+    exerciseImages?.pausePreload();
+  } else if (imagePreload) {
+    exerciseImages?.preload(imagePreload.urls);
+  }
 
   if (view.state === SESSION_STATES.NO_PLAN) {
     screen = EXTENSION_SCREENS.PROGRAMS;
@@ -3789,11 +3952,23 @@ function adoptCurrentWorkout() {
     .catch(failRequest);
 }
 
+function handlePollResult(changed) {
+  const previousWarning = syncWarning;
+  updateSyncWarning();
+  if (changed || previousWarning !== syncWarning) renderUI();
+}
+
 function tick() {
   if (isTearingDown || isPaused || !hasBuilt) return;
+  const now = Date.now();
+  memoryGovernor.sample();
   workoutDiagnostics.heartbeat();
-  updateClock();
-  if (liveWidgets.finishSwipe) updateFinishSwipeHint();
+  const clockSec = Math.floor(now / 1000);
+  if (clockSec !== lastClockCheckSec) {
+    lastClockCheckSec = clockSec;
+    updateClock();
+  }
+  if (liveWidgets.finishSwipe) updateFinishSwipeHint(now);
 
   if (screen !== EXTENSION_SCREENS.SESSION) return;
   if (controllerUiDirty) {
@@ -3803,14 +3978,13 @@ function tick() {
   refreshSportMetrics();
   retryPendingWrites();
 
-  workoutController
-    .pollCurrent()
-    .then((changed) => {
-      const previousWarning = syncWarning;
-      updateSyncWarning();
-      if (changed || previousWarning !== syncWarning) renderUI();
-    })
-    .catch(handlePollFailure);
+  if (memoryGovernor.allowsPolling() && now - lastPollTickAt >= 1000) {
+    lastPollTickAt = now;
+    workoutController
+      .pollCurrent()
+      .then(typeof handlePollResult === 'function' ? handlePollResult : () => {})
+      .catch(handlePollFailure);
+  }
 
   workoutController.advanceTimedSet();
   const view = workoutController.view();
@@ -3822,7 +3996,7 @@ function tick() {
   }
 
   if (view.state === SESSION_STATES.REST && view.rest) {
-    const alertResult = restAlertTracker.checkTick({ rest: view.rest, now: Date.now() });
+    const alertResult = restAlertTracker.checkTick({ rest: view.rest, now });
     if (alertResult.shouldAlert) {
       if (alertResult.reason === 'WARNING') {
         triggerLightVibration();
@@ -3843,20 +4017,25 @@ function tick() {
         text: view.timedSet?.phase === 'REST' ? 'Armed' : `> Start set ${formatSeconds(view.rest.remaining)}`,
       });
     }
+    const elapsedText = formatSeconds(view.elapsedSeconds);
     updateLiveWidget('elapsed', {
-      text: formatSeconds(view.elapsedSeconds),
+      text: elapsedText,
       color: view.isWorkoutPaused ? THEME.yellow : THEME.primaryLight,
     });
-    updateLiveWidget('workoutTimerModalState', {
-      text: view.isNativeWorkoutPaused && !view.isManualWorkoutPaused
-        ? 'Zepp paused'
-        : (view.isWorkoutPaused ? 'Paused' : 'Running'),
-      color: view.isWorkoutPaused ? THEME.yellow : THEME.textSecondary,
-    });
-    updateLiveWidget('workoutTimerModalValue', {
-      text: formatSeconds(view.elapsedSeconds),
-      color: view.isWorkoutPaused ? THEME.yellow : THEME.primaryPale,
-    });
+    if (liveWidgets.workoutTimerModalState) {
+      updateLiveWidget('workoutTimerModalState', {
+        text: view.isNativeWorkoutPaused && !view.isManualWorkoutPaused
+          ? 'Zepp paused'
+          : (view.isWorkoutPaused ? 'Paused' : 'Running'),
+        color: view.isWorkoutPaused ? THEME.yellow : THEME.textSecondary,
+      });
+    }
+    if (liveWidgets.workoutTimerModalValue) {
+      updateLiveWidget('workoutTimerModalValue', {
+        text: elapsedText,
+        color: view.isWorkoutPaused ? THEME.yellow : THEME.primaryPale,
+      });
+    }
   }
 }
 
@@ -3890,7 +4069,7 @@ DataWidget(
         request: (type, payload) => send(type, payload, { timeoutMs: 45000 }),
         onChange: handleExerciseImageChange,
         storage: deviceStorage,
-        readMemory: () => workoutDiagnostics.noteMemory(readWorkoutMemory(appApi.getPackageInfo, appApi.getPerformance)),
+        governor: memoryGovernor,
         // Cached images are files in watch flash and only drawn ones are decoded, so a whole day fits
         // without more RAM; each eviction cost a 40 KB BLE transfer again, the riskiest image step.
         // 12 converted 140 px images is about 480 KB of flash, enough for a long day's preload.
@@ -3904,6 +4083,7 @@ DataWidget(
         request: (type, payload) => holdExerciseImagesDuring(exerciseImages, type, () => send(type, payload)),
         onChange: markControllerUiDirty,
         onStatus: markControllerUiDirty,
+        refreshPolicy: createGovernedRefreshPolicy(),
         mapWorkout: (workout, options) =>
           workoutToDayPlan(workout, {
             ...options,
@@ -4043,6 +4223,7 @@ DataWidget(
       restPulseAttempted = false;
       activeWidgets = [];
       liveWidgets = {};
+      widgetSpecs.clear();
     },
   })
 );

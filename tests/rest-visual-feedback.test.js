@@ -158,6 +158,15 @@ function createMockEnv({ source, isCompanion = false, viewOverride = {} }) {
     restHaloWidgets: [],
     restPulseAnimHandles: [],
     restPulseAttempted: false,
+    memoryGovernor: {
+      sample: () => 'GREEN',
+      allowsDecorativeHalos: () => true,
+      allowsImageDecode: () => true,
+      allowsPolling: () => true,
+      showsLowMemoryChip: () => false,
+    },
+    lastClockCheckSec: null,
+    lastPollTickAt: 0,
     widgetPlan: null,
     widgetSpecs: new Map(),
     plannedBuild: false,
@@ -391,7 +400,7 @@ for (const [name, source, isCompanion] of [
     assert.equal(liveWidgets.actionButton.props.normal_color, liveWidgets.restBezel.props.color);
     const animStarts = () => setPropertyCalls.filter(call => call.prop === env.prop.ANIM).length;
     const initialStarts = animStarts();
-    assert.equal(initialStarts, REST_HALO_CONFIG.LAYER_COUNT);
+    assert.equal(initialStarts, isCompanion ? REST_HALO_CONFIG.LAYER_COUNT : 0);
     const nativeCalls = setPropertyCalls.length;
     api.tick();
     api.tick();
@@ -418,7 +427,7 @@ for (const [name, source, isCompanion] of [
     assert.equal(liveWidgets.actionButton.props.normal_color, THEME.primary);
     assert.deepEqual(colors(), Array(4).fill(THEME.primaryLight));
     assert.equal(liveWidgets.actionButton.props.normal_color, liveWidgets.restBezel.props.color);
-    assert.equal(animStarts(), initialStarts * 2, 'Resume starts one cycle per layer');
+    assert.equal(animStarts(), isCompanion ? initialStarts * 2 : 0, isCompanion ? 'Resume starts one cycle per layer' : 'Workout halos stay static on resume');
     view.rest.isOvertime = true;
     view.rest.remaining = -1;
     api.tick();
