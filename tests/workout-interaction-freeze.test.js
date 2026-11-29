@@ -112,6 +112,7 @@ function renderer(product, setsCount = 2) {
   const functions = ['addRawWidget', 'addActionWidget', 'clearWidgets', 'scheduleRenderUI', 'cancelScheduledRender', 'renderUI', 'drawScreen'];
   functions.push('createSpecWidget');
   if (product === 'companion') functions.push('wrapNativeAction', 'completeCurrentSet', 'persistAndRender', 'handleStartWorkout', 'updateScreenDuringTap');
+  else functions.push('clearBrowseState');
   vm.runInContext(functions.map(name => extract(source, name)).join('\n'), env);
   const active = extract(source, 'renderActiveSetScreen');
   const propsStart = active.indexOf("addLiveButton('actionButton', {") + "addLiveButton('actionButton', ".length;
