@@ -179,7 +179,7 @@ test('a plan copy write that silently stores nothing is a failed save, and the n
   const fs = createFakeZosFs();
   const store = createSessionStore(createWatchFileAdapter(fs));
   assert.equal(store.save({ plan: plan(1), journal: [] }), true);
-  fs.fault = ({ kind, path }) => (kind === 'write' && path.includes('-plan-') ? 'noop' : null);
+  fs.fault = ({ kind, path }) => ((kind === 'write' || kind === 'append') && path.includes('-plan-') ? 'noop' : null);
   const p2 = plan(2);
   assert.equal(store.save({ plan: p2, journal: [] }), false);
   fs.fault = () => null;
@@ -259,10 +259,37 @@ test('a whole copy is never written twice under one sequence number', (t) => {
     if (kind === 'write' && path.endsWith('-log.dat')) return 'throw';
     return null;
   };
-  const spy = fs.writeFileSync;
+  const writeFileSpy = fs.writeFileSync;
   fs.writeFileSync = (option) => {
     if (!option.path.endsWith('-log.dat')) written.push(seqOf(option.data));
-    return spy(option);
+    return writeFileSpy(option);
+  };
+  const openSpy = fs.openSync;
+  const writeSpy = fs.writeSync;
+  const closeSpy = fs.closeSync;
+  const fdPaths = new Map();
+  const fdBuffers = new Map();
+  fs.openSync = (option) => {
+    const fd = openSpy(option);
+    if (Number.isInteger(fd) && fd >= 0 && !option.path.endsWith('-log.dat')) {
+      fdPaths.set(fd, option.path);
+      fdBuffers.set(fd, '');
+    }
+    return fd;
+  };
+  fs.writeSync = (option) => {
+    if (fdPaths.has(option.fd)) {
+      fdBuffers.set(option.fd, fdBuffers.get(option.fd) + String.fromCharCode(...new Uint8Array(option.buffer)));
+    }
+    return writeSpy(option);
+  };
+  fs.closeSync = (option) => {
+    if (fdPaths.has(option.fd)) {
+      written.push(seqOf(fdBuffers.get(option.fd)));
+      fdPaths.delete(option.fd);
+      fdBuffers.delete(option.fd);
+    }
+    return closeSpy(option);
   };
   for (let index = 0; index < 400; index++) {
     journal = [...journal, set(index)];
@@ -288,4 +315,115 @@ test('write failure note logs raw openSync result and session file sizes', (t) =
   assert.match(failureLog, /lifto-session-[ab]\.dat=(?:-|\d+)/);
   assert.match(failureLog, /lifto-session-plan-[ab]\.dat=\d+/);
   assert.match(failureLog, /lifto-session-log\.dat=(?:-|\d+)/);
+});
+
+test('when openSync fails, whole-state writes fall back to writeFileSync and failed appends recover on the next save', (t) => {
+  quiet(t);
+  // 1. openSync fails from the very first save (initial plan write).
+  {
+    const fs = createFakeZosFs();
+    const realOpen = fs.openSync;
+    fs.openSync = () => -1;
+    const store = createSessionStore(createWatchFileAdapter(fs));
+    const p = plan(1);
+    assert.equal(store.save({ plan: p, journal: sets(1) }), true, 'initial plan write falls back to writeFileSync');
+    fs.openSync = realOpen;
+    assert.deepEqual(createSessionStore(createWatchFileAdapter(fs)).load().journal, sets(1));
+  }
+  // 2. openSync fails after the session exists: append fails, next save recovers with a whole copy.
+  {
+    const fs = createFakeZosFs();
+    const store = createSessionStore(createWatchFileAdapter(fs));
+    const p = plan(1);
+    assert.equal(store.save({ plan: p, journal: sets(1) }), true);
+    const realOpen = fs.openSync;
+    fs.openSync = () => -1;
+    const results = [];
+    for (let i = 2; i <= 6; i++) results.push(store.save({ plan: p, journal: sets(i) }));
+    fs.openSync = realOpen;
+    assert.deepEqual(results, [false, true, false, true, false]);
+    assert.equal(createSessionStore(createWatchFileAdapter(fs)).load().journal.length, 5);
+  }
+  // 3. writeChunks throws mid-write: falls back to writeFileSync in the same save call.
+  {
+    const fs = createFakeZosFs();
+    const origWriteSync = fs.writeSync;
+    let calls = 0;
+    fs.writeSync = (opt) => {
+      calls += 1;
+      if (calls === 2) throw new Error('EIO');
+      return origWriteSync(opt);
+    };
+    const store = createSessionStore(createWatchFileAdapter(fs));
+    const p = plan(1);
+    assert.equal(store.save({ plan: p, journal: sets(1) }), true);
+    assert.deepEqual(createSessionStore(createWatchFileAdapter(fs)).load().journal, sets(1));
+  }
+});
+
+test('a POSIX short write followed by positioned writes cannot silently corrupt a fold and lose acknowledged sets', (t) => {
+  quiet(t);
+  const fs = createFakeZosFs();
+  const realWrite = fs.writeSync;
+  let armed = false;
+  let count = 0;
+  const wrappedFs = {
+    ...fs,
+    get dead() { return fs.dead; },
+    writeSync: (opt) => {
+      const before = new Map(fs.files);
+      let res;
+      if (armed) {
+        count += 1;
+        const bytes = new Uint8Array(opt.buffer);
+        if (count === 3) {
+          res = realWrite({ ...opt, buffer: bytes.slice(0, bytes.length >> 1).buffer });
+        } else {
+          res = realWrite(opt);
+        }
+      } else {
+        res = realWrite(opt);
+      }
+      // Model POSIX hole semantics when writing past EOF.
+      for (const [k, v] of fs.files) {
+        const pos = opt.options?.position ?? 0;
+        if (before.get(k) !== v && before.has(k)) {
+          const old = before.get(k);
+          if (pos > old.length) {
+            const data = v.slice(old.length);
+            fs.files.set(k, old + '\0'.repeat(pos - old.length) + data);
+          }
+        }
+      }
+      return res;
+    },
+  };
+  const store = createSessionStore(createWatchFileAdapter(wrappedFs));
+  const p = plan(1);
+  assert.equal(store.save({ plan: p, journal: sets(1) }), true);
+  for (let n = 2; n <= 4; n++) assert.equal(store.save({ plan: p, journal: sets(n) }), true);
+  armed = true;
+  const ok = store.save({ plan: p, journal: sets(200) });
+  armed = false;
+  const loaded = createSessionStore(createWatchFileAdapter(fs)).load();
+  if (ok) {
+    assert.equal(loaded?.journal.length, 200, 'an acknowledged fold must reload all 200 sets');
+  } else {
+    assert.equal(loaded?.journal.length, 4, 'a failed fold must preserve all previously acknowledged sets');
+  }
+});
+
+test('writeSync error is not hidden when closeSync also throws', (t) => {
+  quiet(t);
+  for (const mode of ['append', 'writeChunks']) {
+    const fs = createFakeZosFs();
+    fs.writeSync = () => { throw new Error('disk full'); };
+    fs.closeSync = () => { throw new Error('close failed'); };
+    const adapter = createWatchFileAdapter(fs);
+    if (mode === 'append') {
+      assert.throws(() => adapter.append('a.dat', 'hello'), /disk full/);
+    } else {
+      assert.throws(() => adapter.writeChunks('a.dat', (w) => w('hello'), 5), /disk full/);
+    }
+  }
 });
