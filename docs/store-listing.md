@@ -11,7 +11,7 @@ installation with no API key does by default.
 | App ID | 1123411 |
 | App name | Lifto Companion |
 | Vendor | PreciselyWrong |
-| Version | 0.5.16, code 52 |
+| Version | 0.5.17, code 53 |
 | Category | Health and fitness |
 | Privacy policy URL | published `docs/privacy-policy.md` (raw or Pages URL of the public repository) |
 | Support | issue tracker of the public repository |
