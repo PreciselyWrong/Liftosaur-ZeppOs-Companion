@@ -1432,13 +1432,19 @@ function renderPreparedTopBar(view) {
   renderWorkoutProgress(view);
   const topBar = PREPARED_TOP_BAR_LAYOUT;
   const metricIconWidth = 32;
-  if (syncWarning) {
-    addWidget(widget.TEXT, {
-      x: px(topBar.menu.x), y: px(topBar.y), w: px(topBar.menu.width), h: px(topBar.height),
-      color: THEME.orange, text_size: font('button'), align_h: align.CENTER_H, align_v: align.CENTER_V,
-      text_style: text_style.NONE, text: 'Sync!',
-    });
-  }
+  // The menu stays reachable during rest so the lifter can open the overview and pick another exercise.
+  addWidget(widget.BUTTON, {
+    x: px(topBar.menu.x), y: px(topBar.y), w: px(topBar.menu.width), h: px(topBar.height),
+    radius: px(topBar.height / 2), normal_color: THEME.card, press_color: THEME.cardActive,
+    text: syncWarning ? 'Sync!' : MENU_LABEL,
+    color: syncWarning ? THEME.orange : THEME.textPrimary,
+    text_size: font('button'),
+    diagnosticAction: 'OPEN_MENU',
+    click_func: () => {
+      isOverviewOpen = true;
+      scheduleRenderUI();
+    },
+  });
   addLiveButton('elapsed', {
     x: px(topBar.elapsed.x), y: px(topBar.y), w: px(topBar.elapsed.width), h: px(topBar.height),
     radius: px(12), normal_color: THEME.bg, press_color: THEME.primaryDark,

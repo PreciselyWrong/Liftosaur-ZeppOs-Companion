@@ -12,6 +12,7 @@ import { MEMORY_LEVELS, createMemoryGovernor } from '../shared/memory-governor.j
 import { extensionActiveSetLayout } from '../shared/watch-layout.js';
 import { createRestAlertTracker } from '../shared/rest-alert.js';
 import { WATCH_OPTIONS } from '../shared/watch-options.js';
+import { MENU_LABEL } from '../shared/workout-extension-nav.js';
 
 // Each option, on the whole watch page: the default leaves what the lifter sees and hears as it was,
 // the other value has the effect the settings page promises.
@@ -452,4 +453,16 @@ test('every option is wired on the watch and listed on the settings page', () =>
   for (const { key } of WATCH_OPTIONS) {
     assert.ok(widgetSource.includes(`watchOptions.${key}`) || widgetSource.includes(`options.${key}`) || ['memoryMode', 'restWarning', 'syncMode'].includes(key), `${key} is read by the watch`);
   }
+});
+
+test('the Prepare view during rest keeps the menu, which opens the overview to pick another exercise', async () => {
+  const watch = await boot();
+  press(watch, 'Done');
+  await settle(watch);
+  const texts = () => watch.screen.texts().join(' | ');
+  const menu = watch.screen.widgets.find((w) => w.visible && (w.props.text === MENU_LABEL || w.props.text === 'Sync!'));
+  assert.equal(menu?.type, 'BUTTON', `menu button on the Prepare view, got: ${texts()}`);
+  openMenu(watch);
+  await settle(watch);
+  assert.ok(shows(watch, 'Exercise 2') && shows(watch, 'Finish'), `expected the overview, got: ${texts()}`);
 });
