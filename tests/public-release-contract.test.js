@@ -22,7 +22,7 @@ test('local agent instructions cannot enter a published Git tree', () => {
   }
 });
 
-test('release surfaces agree on version 0.5.16 and code 52', () => {
+test('release surfaces agree on version 0.5.17 and code 53', () => {
   const manifest = JSON.parse(read('package.json'));
   const app = JSON.parse(read('app.json'));
   const publicDocs = [
@@ -33,10 +33,10 @@ test('release surfaces agree on version 0.5.16 and code 52', () => {
     read('docs/workout-extension-hardware-test-plan.md'),
   ];
 
-  assert.equal(manifest.version, '0.5.16');
+  assert.equal(manifest.version, '0.5.17');
   assert.equal(app.app.version.name, manifest.version);
-  assert.equal(app.app.version.code, 52);
-  for (const document of publicDocs) assert.match(document, /0\.5\.16/);
+  assert.equal(app.app.version.code, 53);
+  for (const document of publicDocs) assert.match(document, /0\.5\.17/);
 });
 
 test('runtime logs contain no workout names or completed-set counts', () => {
