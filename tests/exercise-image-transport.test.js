@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { exerciseDownloadUrl, exerciseImageFileExtension, normalizeExerciseImageUrl, normalizeExerciseImages } from '../shared/exercise-images.js';
+import { exerciseDownloadUrl, exerciseImageFileExtension, MAX_EXERCISE_IMAGE_FILE_BYTES, normalizeExerciseImageUrl, normalizeExerciseImages } from '../shared/exercise-images.js';
 import { createExerciseImageService, EXERCISE_IMAGE_STORAGE_KEY } from '../app-side/exercise-image-service.js';
 import { createExerciseImageClient } from '../shared/exercise-image-client.js';
 
@@ -161,6 +161,13 @@ test('a stuck conversion from a prior service does not block the new service', a
 test('invalid converted image reports a bounded reason in the image reply', async () => {
   const h = serviceHarness();
   h.setConvert(async () => ({ targetFilePath: 'data://download/image', options: { size: 0 } }));
+  const result = h.service.load({ imageUrl });
+  completeDownload(h);
+  assert.deepEqual(await result, { status: 'unavailable', reason: 'CONVERSION_OUTPUT_INVALID' });
+});
+test('a converted image above the watch file limit reports CONVERSION_OUTPUT_INVALID', async () => {
+  const h = serviceHarness();
+  h.setConvert(async () => ({ targetFilePath: 'data://download/image', options: { size: MAX_EXERCISE_IMAGE_FILE_BYTES + 1 } }));
   const result = h.service.load({ imageUrl });
   completeDownload(h);
   assert.deepEqual(await result, { status: 'unavailable', reason: 'CONVERSION_OUTPUT_INVALID' });

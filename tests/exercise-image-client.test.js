@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createExerciseImageClient, holdExerciseImagesDuring, holdExerciseImagesDuringSaves, holdExerciseImagesWhile, UI_WORK_QUIET_MS } from '../shared/exercise-image-client.js';
 import { MESSAGE_TYPES } from '../shared/protocol.js';
-import { hasImageMemoryHeadroom } from '../shared/exercise-images.js';
+import { hasImageMemoryHeadroom, MAX_EXERCISE_IMAGE_FILE_BYTES } from '../shared/exercise-images.js';
 import { OVERVIEW_PAGE_SIZE } from '../shared/watch-layout.js';
 
 const url = '/externalimages/exercises/single/small/squat.png';
@@ -332,6 +332,21 @@ test('persists completed images to storage and restores them on next launch with
   await flush();
   assert.equal(newRequests.length, 0);
   restoredClient.dispose();
+});
+
+test('a cached image above the watch file limit is dropped and its file removed at startup', () => {
+  const saved = JSON.stringify([{ url: `https://www.liftosaur.com${url}`, src: 'data://download/huge.png' }]);
+  const removed = [];
+  const client = createExerciseImageClient({
+    storage: { getItem: () => saved, setItem() {} },
+    fileSize: () => MAX_EXERCISE_IMAGE_FILE_BYTES + 1,
+    request: async () => { throw new Error('an oversize cached image must not be shown'); },
+    removeFile: (path) => removed.push(path),
+  });
+  client.setEnabled(true);
+  assert.notEqual(client.get(url).status, 'ready');
+  assert.deepEqual(removed, ['data://download/huge.png']);
+  client.dispose();
 });
 
 test('a missing watch image file is requested again after restart', async () => {

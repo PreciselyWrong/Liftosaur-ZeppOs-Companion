@@ -1,4 +1,4 @@
-import { exerciseDownloadUrl, exerciseImageFileExtension, MAX_EXERCISE_IMAGE_BYTES, normalizeExerciseImageUrl } from '../shared/exercise-images.js';
+import { exerciseDownloadUrl, exerciseImageFileExtension, MAX_EXERCISE_IMAGE_BYTES, MAX_EXERCISE_IMAGE_FILE_BYTES, normalizeExerciseImageUrl } from '../shared/exercise-images.js';
 
 export const EXERCISE_IMAGE_STORAGE_KEY = 'exerciseImageFilesV7';
 export const MAX_EXERCISE_IMAGE_FILES = 32;
@@ -170,7 +170,7 @@ export function createExerciseImageService({ download, convert, sendFile, isEnab
             })]);
           } finally { clearTimeout(timeout); }
           if (!allowed()) return { status: 'disabled' };
-          if (!Number.isFinite(converted?.options?.size) || converted.options.size <= 0 || converted.options.size > MAX_EXERCISE_IMAGE_BYTES ||
+          if (!Number.isFinite(converted?.options?.size) || converted.options.size <= 0 || converted.options.size > MAX_EXERCISE_IMAGE_FILE_BYTES ||
               typeof converted.targetFilePath !== 'string' || !converted.targetFilePath.startsWith('data://download/')) return unavailable('CONVERSION_OUTPUT_INVALID');
           files[index].ready = true;
           files[index].targetPath = converted.targetFilePath;

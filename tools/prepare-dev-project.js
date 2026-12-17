@@ -1,7 +1,9 @@
 import fs, { watch } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { transformSync } from 'esbuild';
+import { patchZmlSource, ZML_PATCHED_FILES } from './zml-patch.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Development, release and preview builds all compile the same minified copy, so timings and
@@ -35,6 +37,19 @@ function isWithin(parent, child) {
 
 export function minifyModule(source) {
   return transformSync(source, MINIFY_OPTIONS).code;
+}
+
+// Zeus bundles each import from the nearest node_modules, so a patched zml copy staged beside the
+// project is used instead of the installed package, which stays unchanged.
+function stageZmlRuntime(destinationRoot) {
+  const require = createRequire(import.meta.url);
+  const packageRoot = path.resolve(path.dirname(require.resolve('@zeppos/zml/base-app')), '..');
+  const stagedRoot = path.join(destinationRoot, 'node_modules', '@zeppos', 'zml');
+  fs.cpSync(packageRoot, stagedRoot, { recursive: true });
+  for (const file of ZML_PATCHED_FILES) {
+    const filePath = path.join(stagedRoot, file);
+    fs.writeFileSync(filePath, patchZmlSource(fs.readFileSync(filePath, 'utf8'), file));
+  }
 }
 
 function copyEntry(sourcePath, destinationPath) {
@@ -72,6 +87,7 @@ export function prepareProjectSync(source, destination) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
+  stageZmlRuntime(destinationRoot);
   return destinationRoot;
 }
 

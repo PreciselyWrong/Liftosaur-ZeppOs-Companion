@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test, { mock } from 'node:test';
 import vm from 'node:vm';
 import { createExerciseImageClient } from '../shared/exercise-image-client.js';
-import { MAX_EXERCISE_IMAGE_BYTES } from '../shared/exercise-images.js';
+import { MAX_EXERCISE_IMAGE_FILE_BYTES } from '../shared/exercise-images.js';
 import { createWorkoutDiagnostics, formatWorkoutDiagnostics, WORKOUT_DIAGNOSTIC_CODES as CODES } from '../shared/workout-diagnostics.js';
 
 const url = '/externalimages/exercises/single/small/squat.png';
@@ -43,7 +43,7 @@ test('the watch names the step where an image stopped', async () => {
     [() => ({ payload: { status: 'queued' } }), { readyState: 'error', fileSize: 10 }, 'TRANSFER_ERROR'],
     [() => ({ payload: { status: 'queued' } }), { readyState: 'canceled', fileSize: 10 }, 'TRANSFER_CANCELED'],
     [() => ({ payload: { status: 'queued' } }), { readyState: 'transferred', fileSize: 0, filePath: 'data://download/x.png' }, 'FILE_INVALID'],
-    [() => ({ payload: { status: 'queued' } }), { readyState: 'transferred', fileSize: MAX_EXERCISE_IMAGE_BYTES + 1 }, 'FILE_TOO_LARGE'],
+    [() => ({ payload: { status: 'queued' } }), { readyState: 'transferred', fileSize: MAX_EXERCISE_IMAGE_FILE_BYTES + 1 }, 'FILE_TOO_LARGE'],
   ];
   for (const [reply, file, reason] of cases) {
     const h = client(reply);
