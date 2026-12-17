@@ -476,7 +476,15 @@ export function createExerciseImageClient({
       && file.params.requestId === expected.requestId;
     if (!matches || file.fileSize > MAX_EXERCISE_IMAGE_FILE_BYTES) {
       try { file.cancel(); } catch {}
-      if (matches) finish(expected, 'unavailable', null, { reason: 'FILE_TOO_LARGE' });
+      if (!matches) return;
+      // A phone cache converted under an older limit can be oversize: one fresh conversion replaces it.
+      if (file.params.cached === true && !expected.cacheRetried) {
+        expected.cacheRetried = true;
+        transfer = null;
+        requestActive(expected, true);
+        return;
+      }
+      finish(expected, 'unavailable', null, { reason: 'FILE_TOO_LARGE' });
       return;
     }
     transfer = file;

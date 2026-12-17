@@ -120,6 +120,28 @@ test('a failed cached transfer requests one fresh conversion before showing unav
   h.client.dispose();
 });
 
+test('an oversize cached file is refused and one fresh conversion is requested instead', async () => {
+  const h = harness();
+  h.client.load(url);
+  await flush();
+  let canceled = false;
+  h.receive({ params: { type: 'exercise-image', ...h.requests[0], cached: true },
+    fileSize: MAX_EXERCISE_IMAGE_FILE_BYTES + 1, filePath: 'data://download/old.png', readyState: 'waiting',
+    on() {}, cancel() { canceled = true; } });
+  await flush();
+  assert.equal(canceled, true);
+  assert.equal(h.client.get(url).status, 'loading');
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].forceRefresh, true);
+  h.receive({ params: { type: 'exercise-image', ...h.requests[1], cached: false },
+    fileSize: MAX_EXERCISE_IMAGE_FILE_BYTES + 1, filePath: 'data://download/new.png', readyState: 'waiting',
+    on() {}, cancel() {} });
+  await flush();
+  assert.equal(h.requests.length, 2, 'a fresh file that is still too large is not retried');
+  assert.equal(h.client.get(url).status, 'unavailable');
+  h.client.dispose();
+});
+
 test('disable before the deferred request prevents all transport work', async () => {
   const h = harness();
   h.client.load(url);

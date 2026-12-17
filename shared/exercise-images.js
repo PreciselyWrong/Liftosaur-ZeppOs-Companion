@@ -1,7 +1,7 @@
 import { evaluateMemoryLevel, MEMORY_LEVELS } from './memory-governor.js';
 
 export const MAX_EXERCISE_IMAGE_BYTES = 512 * 1024;
-// A 100x150 image converts to at most about 60 KB; larger pictures exhaust watch memory when drawn.
+// Pictures arrive as 140 px tiles (about 40 KB converted); a larger file would exhaust watch memory when drawn.
 export const MAX_EXERCISE_IMAGE_FILE_BYTES = 80 * 1024;
 
 // Every step at which an exercise image can stop: the phone service reports the first group as
