@@ -289,7 +289,7 @@ test('counting spy proves view build budgets: 0 on rate-gated poll, <=1 per rest
   assert.ok(fullBuilds.count <= 2, `nextSet triggered ${fullBuilds.count} full builds (max 2)`);
 });
 
-test('deferred server change during rest applies synchronously on nextSet even when phone is unreachable', async () => {
+test('deferred server change during rest waits for a reachable poll after nextSet when phone is unreachable', async () => {
   let clock = 1000;
   const initial = createServerWorkout();
   const modified = structuredClone(initial);
@@ -337,7 +337,7 @@ test('deferred server change during rest applies synchronously on nextSet even w
   assert.equal(controller.state(), SESSION_STATES.REST);
 
   currentServer = modified;
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
   // Second poll in the same rest gets unchanged without re-downloading.
@@ -348,16 +348,20 @@ test('deferred server change during rest applies synchronously on nextSet even w
   controller.adjustWeight(1);
   assert.equal(controller.view().pending.set.weight, 102.5);
 
-  // Phone drops before rest ends: nextSet must apply synchronously with no transport round trip.
+  // Phone drops before rest ends: nextSet only advances the watch, and the held-back plan waits for the phone.
   offline = true;
   controller.nextSet();
   assert.equal(controller.state(), SESSION_STATES.ACTIVE_SET);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+  offline = false;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await controller.pollCurrent(), true);
   assert.equal(controller.hasDeferredServerWorkout(), false);
   assert.equal(controller.view().currentSet.targetReps, 9);
   assert.equal(controller.view().currentSet.weight, 102.5, 'local weight adjustment survives adoption');
 });
 
-test('deferred server change applies synchronously on nextSet even while another poll is in flight', async () => {
+test('deferred server change applies on the poll after nextSet even while another poll is in flight', async () => {
   const initial = createServerWorkout();
   const modified = structuredClone(initial);
   modified.entries[0].sets[0].completed = { weight: '100kg', reps: 5 };
@@ -398,7 +402,7 @@ test('deferred server change applies synchronously on nextSet even while another
   controller.startWorkout();
   controller.completeSet();
   await controller.syncSets();
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
   // Start a second poll that stays in flight across nextSet().
@@ -408,11 +412,12 @@ test('deferred server change applies synchronously on nextSet even while another
 
   controller.nextSet();
   assert.equal(controller.state(), SESSION_STATES.ACTIVE_SET);
-  assert.equal(controller.hasDeferredServerWorkout(), false);
-  assert.equal(controller.view().currentSet.targetReps, 8);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
 
   releaseInFlightPoll();
   await inFlight;
+  assert.equal(controller.hasDeferredServerWorkout(), false);
+  assert.equal(controller.view().currentSet.targetReps, 8);
 });
 
 test('phone completing a set during watch rest is not shown again or overwritten when phone drops', async () => {
@@ -450,13 +455,17 @@ test('phone completing a set during watch rest is not shown again or overwritten
   controller.startWorkout();
   controller.completeSet();
   await controller.syncSets();
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
   offline = true;
   controller.nextSet();
-  // Watch must advance past s2 (already completed on phone) to Bench Press (b1).
   assert.equal(controller.state(), SESSION_STATES.ACTIVE_SET);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+  offline = false;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await controller.pollCurrent(), true);
+  // Watch must advance past s2 (already completed on phone) to Bench Press (b1).
   assert.equal(controller.view().entryId, 'entry-2');
   assert.equal(controller.view().currentSet.setId, 'b1');
 });
@@ -502,7 +511,7 @@ test('applyDeferredServerWorkout is synchronous and does not drop a set complete
   controller.startWorkout();
   controller.completeSet();
   await controller.syncSets();
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
   const res = controller.applyDeferredServerWorkout();
@@ -570,7 +579,7 @@ test('server change reverted within the same rest clears deferral state', async 
   // Adopt baseline during active set or establish known signature: set currentServer to modified during rest.
   currentServer = modified;
   currentSig = 'sig-modified';
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
   // Server reverts back to the previously applied signature within the same rest.

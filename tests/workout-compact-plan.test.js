@@ -296,7 +296,7 @@ test('compact e2e: launch current workout, unchanged poll, phone set completion,
   assert.equal(controller.plan().exercises[2].description, 'Standing bicep curl.');
   assert.equal(controller.plan().exercises[2].loadingEquipment.isFixed, true);
 
-  // 5. Change received during rest with phone unreachable at rest end: applied locally
+  // 5. Change received during rest with phone unreachable at rest end: held back, then applied once the phone answers
   controller.completeSet();
   await controller.syncSets();
   assert.equal(controller.state(), 'REST');
@@ -305,13 +305,19 @@ test('compact e2e: launch current workout, unchanged poll, phone set completion,
   duringRest.entries[0].sets[1].weight = '85kg';
   h.advance(30_000);
   const deferredChange = await controller.pollCurrent();
-  assert.equal(deferredChange, true);
+  assert.equal(deferredChange, false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
 
-  // Phone goes unreachable before rest ends
+  // Phone goes unreachable before rest ends: the tap only advances the watch
   h.setOffline(true);
   controller.nextSet();
+  await flushMicrotasks();
   assert.equal(controller.state(), 'ACTIVE_SET');
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+
+  h.setOffline(false);
+  h.advance(30_000);
+  assert.equal(await controller.pollCurrent(), true);
   assert.equal(controller.hasDeferredServerWorkout(), false);
   assert.equal(controller.view().currentSet.targetWeight, 85);
 });
@@ -606,12 +612,17 @@ test('plate grids stay on the plan through launch, a phone update, a rest deferr
   assert.equal(controller.state(), 'REST');
   h.cloud.current().entries[0].sets[1].weight = '85kg';
   h.advance(30_000);
-  assert.equal(await controller.pollCurrent(), true);
+  assert.equal(await controller.pollCurrent(), false);
   assert.equal(controller.hasDeferredServerWorkout(), true);
   h.setOffline(true);
   controller.nextSet();
+  await flushMicrotasks();
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+  h.setOffline(false);
+  h.advance(30_000);
+  assert.equal(await controller.pollCurrent(), true);
   assert.equal(controller.hasDeferredServerWorkout(), false);
-  hasGrid(controller.plan(), 'deferred change applied at rest end');
+  hasGrid(controller.plan(), 'deferred change applied on the poll after next set');
 
   const restored = createWorkoutController({ store, now: h.now, planAdapter: adapter });
   assert.equal(restored.restore().success, true);

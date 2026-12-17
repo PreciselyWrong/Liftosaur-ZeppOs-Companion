@@ -1057,12 +1057,11 @@ export function createWorkoutController({
       if (disposed) return false;
       const replyPayload = expectReply(MESSAGE_TYPES.GET_WORKOUT_CURRENT, res);
       const unchanged = replyPayload.unchanged === true;
-      const serverWorkout = unchanged ? null : readPlan(replyPayload);
+      // An unchanged reply confirms the held-back plan, which is applied below like a new one.
+      const serverWorkout = unchanged ? deferredServerWorkout : readPlan(replyPayload);
       policy.markSuccess();
-      if (unchanged) {
-        phoneIsCurrent();
-        return false;
-      }
+      if (unchanged) phoneIsCurrent();
+      if (unchanged && !serverWorkout) return false;
       const stateNow = session.state();
       if (
         session !== sessionAtPollStart ||
@@ -1099,17 +1098,18 @@ export function createWorkoutController({
       }
 
       if (currentPending === 0 && currentWriteCount === writeCountAtPollStart) {
-        const serverSignature = serverSignatureOf(replyPayload, serverWorkout);
+        const serverSignature = unchanged ? deferredServerSignature : serverSignatureOf(replyPayload, serverWorkout);
         if (serverSignature === lastServerWorkoutSignature) {
           clearDeferredServerWorkout();
           return false;
         }
         if (stateNow === SESSION_STATES.REST) {
+          // Held back until the next set starts: a rest never repaints for a plan change.
           deferredServerWorkout = serverWorkout;
           deferredServerSignature = serverSignature;
-        } else {
-          applyAdoptedSnapshot(serverWorkout, { signature: serverSignature });
+          return false;
         }
+        applyAdoptedSnapshot(serverWorkout, { signature: serverSignature });
         return true;
       }
       return false;
@@ -1429,14 +1429,7 @@ export function createWorkoutController({
     adjustRest: adjuster('adjustRest'),
     nextSet: (options = {}) => {
       if (disposed) return;
-      if (deferredServerWorkout) {
-        const sw = deferredServerWorkout;
-        const sig = deferredServerSignature;
-        clearDeferredServerWorkout();
-        applyAdoptedSnapshot(sw, { signature: sig });
-      } else {
-        mutateSession(() => session.nextSet({ timestamp: options.timestamp ?? now() }));
-      }
+      mutateSession(() => session.nextSet({ timestamp: options.timestamp ?? now() }));
       if (directSync.mode === 'DIRECT') {
         requestWorkoutRefresh();
       }
