@@ -16,6 +16,7 @@ import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
 import { watchOptionsReply } from '../shared/watch-options.js';
+import { normalizeScreenOnDuration } from '../shared/screen-on.js';
 import { parseWeightString, resolveEquipmentId } from '../shared/weight-rounding.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
 import { workoutSignature } from '../shared/protocol.js';
@@ -472,7 +473,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
       const local = typeof getLocalSettings === 'function' ? getLocalSettings() : null;
       return {
         ...remote,
-        screenOnDuration: local?.screenOnDuration ?? 120,
+        screenOnDuration: normalizeScreenOnDuration(local?.screenOnDuration),
         getReadySeconds: normalizeGetReadySeconds(local?.getReadySeconds),
         exerciseImages: normalizeExerciseImages(local?.exerciseImages),
         ...normalizeWorkoutDisplaySettings(local),

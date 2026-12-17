@@ -102,10 +102,10 @@ const YES_NO_SETTINGS = [
   ['Record watch diagnostics', 'workoutDiagnosticsEnabled', WORKOUT_DIAGNOSTICS_ENABLED_KEY],
 ];
 
-test('loads Liftosaur API key and screen-on duration default 120 without writing to storage', () => {
+test('loads Liftosaur API key and screen-on duration default always without writing to storage', () => {
   const { state, writes } = loadSettings();
 
-  assert.deepEqual(state, { apiKey: '', screenOnDuration: 120, getReadySeconds: 5, exerciseImages: false, workoutDiagnosticsEnabled: false,
+  assert.deepEqual(state, { apiKey: '', screenOnDuration: 'always', getReadySeconds: 5, exerciseImages: false, workoutDiagnosticsEnabled: false,
     showWorkoutProgress: false, showPlateBreakdown: true });
   assert.deepEqual(writes, []);
 });
@@ -169,11 +169,11 @@ test('Workout display switches preserve defaults and save each independent choic
 test('every dropdown shows its current choice and persists a string value', () => {
   const { selects, writes } = renderSettings({}, basePage);
 
-  assert.deepEqual(selects.map(({ props }) => props.value), ['5', '120']);
+  assert.deepEqual(selects.map(({ props }) => props.value), ['5', 'always']);
   assert.deepEqual(selects.map(({ props }) => props.options.length), [4, 4]);
   assert.deepEqual(selects.map(({ props }) => props.label), [
     'Ready countdown: 5 sec',
-    'Screen timeout: 120 sec',
+    'Screen timeout: Always',
   ]);
   assert.deepEqual(selects.map(({ props }) => props.title), [undefined, undefined]);
 
@@ -195,7 +195,7 @@ test('settings are grouped in topic sections, most used first', () => {
     ['Connection', 'Liftosaur API key'],
     ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
-    ['Workout display', 'Screen timeout: 120 sec, Exercise images, Workout progress, Plate breakdown'],
+    ['Workout display', 'Screen timeout: Always, Exercise images, Workout progress, Plate breakdown'],
     ['Diagnostics', 'Record watch diagnostics'],
     ['About', ''],
   ]);
@@ -207,7 +207,7 @@ test('settings are grouped in topic sections, most used first', () => {
     ['Connection', 'Liftosaur API key, Disconnect'],
     ['Watch status', ''],
     ['Sets and rest', 'Ready countdown: 5 sec'],
-    ['Workout display', 'Screen timeout: 120 sec, Exercise images, Workout progress, Plate breakdown'],
+    ['Workout display', 'Screen timeout: Always, Exercise images, Workout progress, Plate breakdown'],
     ['Diagnostics', 'Record watch diagnostics, Select and copy logs'],
     ['About', ''],
   ]);
@@ -221,7 +221,7 @@ test('each explained control has one identically styled helper right below it', 
   const helpers = new Map([
     ['Liftosaur API key', 'Find your API key in Liftosaur.'],
     ['Ready countdown: 5 sec', 'Counts down before a timed set starts.'],
-    ['Screen timeout: 120 sec', null],
+    ['Screen timeout: Always', null],
     ['Exercise images', 'Uses the most watch memory; paused automatically when the watch is low on memory.'],
     ['Workout progress', 'Show completed sets at the top of the watch.'],
     ['Plate breakdown', 'Recomputed on each weight change while resting or editing a set.'],

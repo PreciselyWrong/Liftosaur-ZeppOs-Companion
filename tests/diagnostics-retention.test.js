@@ -127,6 +127,7 @@ function sendHarness(file, instanceKey) {
   diagnostics.storage = f.storage;
   const env = {
     isTearingDown: false,
+    phoneRequestsInFlight: 0,
     [instanceKey]: { request: () => Promise.resolve({ type: MESSAGE_TYPES.WORKOUT_CURRENT_DATA, payload: {} }) },
     MESSAGE_TYPES, workoutDiagnostics: diagnostics, WORKOUT_DIAGNOSTIC_CODES: CODES, phoneFailureReason,
     normalizeWorkoutDiagnosticsEnabled: value => value === true,

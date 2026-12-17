@@ -2,6 +2,7 @@ import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
 import { watchOptionsReply } from '../shared/watch-options.js';
+import { normalizeScreenOnDuration } from '../shared/screen-on.js';
 
 function clone(value) {
   return value === null || value === undefined ? value : JSON.parse(JSON.stringify(value));
@@ -162,7 +163,7 @@ export function createDummyWorkoutService({ catalogService, now = Date.now, getL
       return {
         units: 'kg',
         timers: { warmup: 60, workout: 120, superset: 90 },
-        screenOnDuration: local?.screenOnDuration ?? 120,
+        screenOnDuration: normalizeScreenOnDuration(local?.screenOnDuration),
         getReadySeconds: normalizeGetReadySeconds(local?.getReadySeconds),
         exerciseImages: normalizeExerciseImages(local?.exerciseImages),
         ...normalizeWorkoutDisplaySettings(local),

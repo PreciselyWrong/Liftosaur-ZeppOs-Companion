@@ -11,6 +11,9 @@ import { withRequestTimeout } from '../shared/request-timeout.js';
 import { MESSAGE_TYPES } from '../shared/protocol.js';
 import { SESSION_STATES } from '../shared/workout-session.js';
 import { EXTENSION_SCREENS } from '../shared/workout-extension-nav.js';
+import { createWatchDiagnostics } from '../shared/watch-diagnostics.js';
+import { capDiagnosticsUpload } from '../shared/diagnostics-upload.js';
+import { ALWAYS_SCREEN_ON_MS, normalizeScreenOnDuration } from '../shared/screen-on.js';
 
 const source = readFileSync(new URL('../data-widget/common/index.js', import.meta.url), 'utf8');
 function extract(name) {
@@ -27,6 +30,7 @@ function deferred() {
 function fixture() {
   const calls = [];
   const timers = new Map();
+  const delays = new Map();
   const values = new Map();
   let nextTimer = 0;
   const diagnostics = createWorkoutDiagnostics({
@@ -49,9 +53,15 @@ function fixture() {
   const env = {
     stopRestPulseAnimation, restHaloWidgets: [], restPulseAnimHandles: [], restPulseAttempted: false,
     prop: { ANIM_STATUS: 1, ALPHA: 2 }, anim_status: { STOP: 3 },
-    hasBuilt: true, isTearingDown: false, isPaused: false, lifecycleGeneration: 0, displaySettingsLoad: null,
+    hasBuilt: true, isTearingDown: false, isPaused: false, lifecycleGeneration: 0,
     controllerUiDirty: false, renderScheduled: false, renderTimer: null,
     connectionRetryTimer: null, connectionRetryAttempt: 0,
+    displaySettingsLoad: null, deviceStorage: null, storedAccountSettingsText: null,
+    ACCOUNT_SETTINGS_KEY: 'liftosaur.extension.settings.v1',
+    STORED_ACCOUNT_SETTING_KEYS: ['screenOnDuration', 'getReadySeconds', 'exerciseImages', 'showWorkoutProgress', 'showPlateBreakdown'],
+    diagnosticsUploadPending: true, diagnosticsUploadTimer: null, phoneRequestsInFlight: 0,
+    DIAGNOSTICS_UPLOAD_DELAY_MS: 5000, DIAGNOSTICS_UPLOAD_RETRY_MS: 2000, capDiagnosticsUpload,
+    normalizeScreenOnDuration, ALWAYS_SCREEN_ON_MS, normalizeWorkoutDisplaySettings: () => ({}),
     clockTimer: null, vibrationTimer: null, vibrator: null,
     isDispatchingClick: false, workoutDiagnostics: diagnostics, WORKOUT_DIAGNOSTIC_CODES,
     memoryProbe: { probe() {} },
@@ -60,7 +70,6 @@ function fixture() {
     screen: EXTENSION_SCREENS.SESSION, EXTENSION_SCREENS, SESSION_STATES, MESSAGE_TYPES,
     preparationImageUrl: null, activeWidgets: [{}], liveWidgets: {},
     W: 480, H: 480, THEME: { bg: 0 }, widget: { FILL_RECT: 1, BUTTON: 2 },
-    DEFAULT_SCREEN_ON_SECONDS: 120, ALWAYS_SCREEN_ON_MS: 1800000,
     PHONE_REQUEST_TIMEOUT_MS: 1000,
     normalizeWorkoutDiagnosticsEnabled: value => value === true,
     normalizeExerciseImages: value => value === true,
@@ -77,7 +86,7 @@ function fixture() {
     resetPageBrightTime() {}, resetDropWristScreenOff() {}, resetPalmScreenOff() {},
     refreshSportMetrics() {}, startClock() {}, retryPendingWrites() {},
     stopClock() {}, stopVibration() {}, logRecoverableError() {}, handlePollFailure() {},
-    setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; },
+    setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, callback); delays.set(id, delay); return id; },
     clearTimeout: id => timers.delete(id),
     console: { log() {} }, Date,
     holdExerciseImagesWhile, UI_WORK_QUIET_MS, canPlanScreen: () => false,
@@ -87,7 +96,8 @@ function fixture() {
     memoryGovernor: { showsLowMemoryChip: () => false, allowsImagePreload: () => true },
   };
   vm.createContext(env);
-  const functions = ['loadDisplaySettings', 'selectedScreenOnDuration', 'applyDisplayHold',
+  const functions = ['loadDisplaySettings', 'selectedScreenOnDuration', 'applyDisplayHold', 'scheduleDiagnosticsUpload', 'sendDiagnosticsUpload',
+    'cancelDiagnosticsUpload', 'storeAccountSettings',
     'stopRestBezelAnimation', 'resetDisplayHold', 'scheduleRenderUI', 'renderUI', 'drawScreen', 'clearWidgets', 'addRawWidget',
     'createSpecWidget', 'addActionWidget', 'resetConnectionRetry', 'syncCompletedSets',
     'cancelStepperSave', 'flushStepperSave', 'adjustSet', 'releaseHeldSteppers'];
@@ -96,7 +106,7 @@ function fixture() {
   const lifecycle = source.slice(source.lastIndexOf('    onResume() {'), source.lastIndexOf('\n  })'));
   vm.runInContext(`globalThis.lifecycle = ({${lifecycle}});`, env);
   calls.length = 0;
-  return { env, calls, timers, diagnostics, values };
+  return { env, calls, timers, delays, diagnostics, values };
 }
 
 test('a settings reply after destruction cannot touch native APIs or diagnostics storage', async () => {
@@ -312,22 +322,137 @@ test('pause stops native rest breathing before deletion; destroy does not call w
   assert.equal(env.restPulseAnimHandles.length, 0);
 });
 
-test('a resumed page does not upload the same diagnostics report again', async () => {
+test('build, pause and resume ask the phone for settings once, and the reply is applied', async () => {
+  const { env } = fixture();
+  const types = [];
+  const reply = deferred();
+  env.normalizeWorkoutDisplaySettings = () => ({});
+  env.send = (type) => { types.push(type); return reply.promise; };
+  const launch = env.loadDisplaySettings();
+  env.lifecycle.onPause();
+  env.lifecycle.onResume();
+  assert.deepEqual(types, [MESSAGE_TYPES.GET_SETTINGS]);
+  reply.resolve({ payload: { screenOnDuration: 60, workoutDiagnosticsEnabled: false } });
+  await launch;
+  assert.equal(env.accountSettings.screenOnDuration, 60);
+});
+
+test('the settings request carries no diagnostics report', async () => {
   const { env, diagnostics } = fixture();
   diagnostics.record(WORKOUT_DIAGNOSTIC_CODES.BOOT);
-  diagnostics.record(WORKOUT_DIAGNOSTIC_CODES.ACTION_TAP, { action: 'COMPLETE_SET' });
   env.normalizeWorkoutDisplaySettings = () => ({});
-  env.deviceStorage = null;
-  const payloads = [];
-  env.send = async (type, payload) => {
-    payloads.push(payload);
-    return { payload: { workoutDiagnosticsEnabled: true } };
+  const sent = [];
+  env.send = async (type, payload) => { sent.push({ type, payload }); return { payload: {} }; };
+  await env.loadDisplaySettings();
+  assert.deepEqual(sent.map(({ type }) => type), [MESSAGE_TYPES.GET_SETTINGS]);
+  assert.equal(sent[0].payload?.diagnostics, undefined);
+});
+
+function journalWatchDiagnostics(steps) {
+  const journal = [];
+  const storage = {
+    getItem: () => null,
+    setItem() {},
+    removeItem() {},
+    appendLines: more => journal.push(...more),
+    readLines: () => journal.slice(),
+    clearLines: () => { journal.length = 0; },
   };
-  await env.loadDisplaySettings();
-  env.lifecycleGeneration += 1;
-  await env.loadDisplaySettings();
-  assert.ok(Array.isArray(payloads[0].diagnostics.events), 'the first settings request carries the report');
-  assert.equal(payloads[1].diagnostics?.events, undefined, 'the resume request does not resend it');
+  const diagnostics = createWatchDiagnostics(storage, () => 1_000_000, () => null, { build: () => ({ appVersion: '0.5.16', appCode: 52 }) });
+  diagnostics.setEnabled(true);
+  for (let index = 0; index < steps; index += 1) diagnostics.record(WORKOUT_DIAGNOSTIC_CODES.ACTION_TAP, { action: 'COMPLETE_SET' });
+  return diagnostics;
+}
+
+const flushMicrotasks = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('the diagnostics report uploads once, a few seconds after launch, within 4 KB', async () => {
+  const { env, timers, delays } = fixture();
+  env.workoutDiagnostics = journalWatchDiagnostics(300);
+  const sent = [];
+  env.send = async (type, payload) => { sent.push({ type, payload }); return { type: MESSAGE_TYPES.DIAGNOSTICS_STORED, payload: {} }; };
+
+  env.scheduleDiagnosticsUpload();
+  const timerId = [...timers.keys()].at(-1);
+  assert.ok(delays.get(timerId) >= 2000 && delays.get(timerId) <= 10000, `a few seconds after launch, not ${delays.get(timerId)} ms`);
+  assert.equal(sent.length, 0, 'nothing is sent during the launch');
+  timers.get(timerId)();
+  await flushMicrotasks();
+
+  assert.deepEqual(sent.map(({ type }) => type), [MESSAGE_TYPES.UPLOAD_DIAGNOSTICS]);
+  assert.ok(JSON.stringify(sent[0].payload).length <= 4096, `upload is ${JSON.stringify(sent[0].payload).length} bytes`);
+  env.scheduleDiagnosticsUpload();
+  assert.equal(delays.size, 1, 'a later resume does not schedule the report again');
+});
+
+test('the diagnostics upload waits while a phone request is in flight', async () => {
+  const { env, timers } = fixture();
+  env.workoutDiagnostics = journalWatchDiagnostics(3);
+  const sent = [];
+  env.send = async (type) => { sent.push(type); return { payload: {} }; };
+  env.phoneRequestsInFlight = 1;
+  env.scheduleDiagnosticsUpload();
+  timers.get([...timers.keys()].at(-1))();
+  assert.deepEqual(sent, [], 'busy phone: the report waits');
+  env.phoneRequestsInFlight = 0;
+  timers.get([...timers.keys()].at(-1))();
+  await flushMicrotasks();
+  assert.deepEqual(sent, [MESSAGE_TYPES.UPLOAD_DIAGNOSTICS]);
+});
+
+test('with diagnostics off the upload carries the health summary only, never the steps', async () => {
+  const { env, timers } = fixture();
+  env.workoutDiagnostics = journalWatchDiagnostics(3);
+  env.workoutDiagnostics.setEnabled(false);
+  const sent = [];
+  env.send = async (type, payload) => { sent.push({ type, payload }); return { payload: {} }; };
+  env.scheduleDiagnosticsUpload();
+  timers.get([...timers.keys()].at(-1))();
+  await flushMicrotasks();
+  assert.deepEqual(sent.map(({ type }) => type), [MESSAGE_TYPES.UPLOAD_DIAGNOSTICS]);
+  assert.equal(sent[0].payload.diagnostics.lines, undefined);
+  assert.ok(sent[0].payload.diagnostics.health);
+});
+
+test('a recoverable error is logged as one line with its code and reason', () => {
+  const { env } = fixture();
+  const lines = [];
+  env.console = { log: (...args) => lines.push(args) };
+  vm.runInContext(extract('logRecoverableError'), env);
+  env.logRecoverableError('[lifto-ext] display settings unavailable', { code: 'API_FAILED', message: 'Phone not reachable' });
+  env.logRecoverableError('[lifto-ext] program list unavailable', { reason: 'timeout' });
+  assert.deepEqual(lines, [
+    ['[lifto-ext] display settings unavailable code=API_FAILED Phone not reachable'],
+    ['[lifto-ext] program list unavailable code=UNKNOWN timeout'],
+  ]);
+});
+
+test('a relaunch without a phone reply applies the stored screen-on duration', () => {
+  const { env } = fixture();
+  const stored = new Map([['liftosaur.extension.settings.v1', JSON.stringify({ screenOnDuration: 60, showPlateBreakdown: false })]]);
+  env.deviceStorage = { getItem: key => stored.get(key) ?? null, setItem() {}, removeItem() {} };
+  vm.runInContext([extract('storedAccountSettings')].join('\n'), env);
+  env.accountSettings = env.storedAccountSettings();
+  const bright = [];
+  env.setPageBrightTime = ({ brightTime }) => bright.push(brightTime);
+  env.applyDisplayHold();
+  assert.deepEqual(bright, [60000]);
+  assert.equal(env.accountSettings.showPlateBreakdown, false);
+});
+
+test('the display hold logs its return codes when one is not zero', () => {
+  const { env } = fixture();
+  const logs = [];
+  env.console = { log: (...args) => logs.push(args.join(' ')) };
+  env.setPageBrightTime = () => 0;
+  env.pauseDropWristScreenOff = () => 0;
+  env.pausePalmScreenOff = () => 2;
+  env.applyDisplayHold();
+  assert.deepEqual(logs, ['[lifto-ext] display hold codes=0,0,2']);
+  logs.length = 0;
+  env.pausePalmScreenOff = () => 0;
+  env.applyDisplayHold();
+  assert.deepEqual(logs, []);
 });
 
 test('the real stepper save: a redraw and a pause write the pending adjustment, a destroy writes nothing', () => {

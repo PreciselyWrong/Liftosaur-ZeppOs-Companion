@@ -18,7 +18,7 @@ test('dummy workout service exposes the direct Workout contract from shared demo
   assert.deepEqual(await service.getSettings(), {
     units: 'kg',
     timers: { warmup: 60, workout: 120, superset: 90 },
-    screenOnDuration: 120,
+    screenOnDuration: 'always',
     getReadySeconds: 5,
     exerciseImages: false,
     showWorkoutProgress: false,

@@ -119,7 +119,7 @@ test('the launch and the onResume that follows it share one settings request', a
     lifecycleGeneration: 3, displaySettingsLoad: null, isTearingDown: false, accountSettings: null,
     isNotesModalOpen: false, screen: 'LOADING', EXTENSION_SCREENS, MESSAGE_TYPES,
     workoutDiagnostics: { isEnabled: () => false, setEnabled() {}, record() {}, prepareUpload: () => ({ payload: {}, commit() {} }) },
-    applyWatchOptions: () => false,
+    applyWatchOptions: () => false, storeAccountSettings() {},
     WORKOUT_DIAGNOSTIC_CODES: {}, deviceStorage: null,
     exerciseImages: null, workoutController: { configureTimedSets() {} },
     normalizeWorkoutDiagnosticsEnabled: Boolean, normalizeExerciseImages: Boolean, normalizeGetReadySeconds: Number,
@@ -137,8 +137,11 @@ test('the launch and the onResume that follows it share one settings request', a
   // A later resume reads the settings again: they may have changed on the phone meanwhile.
   loadDisplaySettings();
   assert.equal(sent.length, 2);
-  // A pause in between starts a new request instead of reusing one whose reply will be ignored.
+  // A pause in between shares the request still in flight: its reply is applied, not dropped.
   state.lifecycleGeneration += 1;
+  loadDisplaySettings();
+  assert.equal(sent.length, 2);
+  await new Promise(resolve => setTimeout(resolve, 0));
   loadDisplaySettings();
   assert.equal(sent.length, 3);
 });

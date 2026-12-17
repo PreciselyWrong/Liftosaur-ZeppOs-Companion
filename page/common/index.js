@@ -6,6 +6,7 @@ import { normalizeGetReadySeconds } from '../../shared/timed-settings.js';
 import { exerciseInfoPages } from '../../shared/exercise-info-pages.js';
 import { INFO_NAV, INFO_TEXT_LAYOUT } from '../../shared/exercise-info-layout.js';
 import { normalizeExerciseImages } from '../../shared/exercise-images.js';
+import { ALWAYS_SCREEN_ON_MS, normalizeScreenOnDuration } from '../../shared/screen-on.js';
 import { normalizeWorkoutDisplaySettings, workoutProgress, weightStepperDisplay } from '../../shared/workout-display-settings.js';
 import { createWatchExerciseImages } from '../../shared/watch-exercise-images.js';
 import { exerciseImagePreloadFor, holdExerciseImagesDuring, holdExerciseImagesDuringSaves, holdExerciseImagesWhile, PRELOAD_TAP_QUIET_MS, UI_WORK_QUIET_MS } from '../../shared/exercise-image-client.js';
@@ -123,8 +124,6 @@ const THEME = {
   textDisabled: 0x607284,
 };
 
-const DEFAULT_SCREEN_ON_SECONDS = 120;
-const ALWAYS_SCREEN_ON_MS = 1800000;
 
 /**
  * Screens are drawn in the round 480x480 design space; `LAYOUT.fit()` is the
@@ -292,10 +291,7 @@ let activeWidgets = [];
 let modalControls = null;
 
 function selectedScreenOnDuration() {
-  const configured = accountSettings?.screenOnDuration;
-  if (configured === 'always') return 'always';
-  const seconds = Number(configured);
-  return [60, 120, 240].includes(seconds) ? seconds : DEFAULT_SCREEN_ON_SECONDS;
+  return normalizeScreenOnDuration(accountSettings?.screenOnDuration);
 }
 
 function applyDisplayHold() {
