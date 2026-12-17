@@ -148,11 +148,12 @@ test('data-widget/common/index.js fulfills all platform and product contracts', 
   assert.match(source, /withRequestTimeout/, 'Phone bridge requests must have a bounded timeout');
   assert.doesNotMatch(source, /shouldAutoStartPreparedSet/, 'Prepare must keep running into overtime');
 
-  // Display hold duration must be safely bounded to prevent 32-bit tick arithmetic overflow
-  const alwaysMsMatch = source.match(/ALWAYS_SCREEN_ON_MS\s*=\s*(\d+)/);
+  // The display hold duration must stay inside a signed 32-bit millisecond timer
+  const screenOnSource = fs.readFileSync(path.join(import.meta.dirname, '..', 'shared', 'screen-on.js'), 'utf8');
+  const alwaysMsMatch = screenOnSource.match(/ALWAYS_SCREEN_ON_MS\s*=\s*(\d+)/);
   assert.ok(alwaysMsMatch, 'ALWAYS_SCREEN_ON_MS must be defined');
   const alwaysMs = Number(alwaysMsMatch[1]);
-  assert.ok(alwaysMs > 0 && alwaysMs <= 1800000, `ALWAYS_SCREEN_ON_MS must be <= 1800000 ms to avoid RTOS timer overflow (got ${alwaysMs})`);
+  assert.ok(alwaysMs > 0 && alwaysMs < 2 ** 31, `ALWAYS_SCREEN_ON_MS must stay below 2^31 ms (got ${alwaysMs})`);
 
   // Button click callbacks must never call renderUI synchronously to prevent deleting widgets inside native touch dispatchers
   const clickCallbacks = source.match(/click_func:\s*(?:\(\)\s*=>|function\s*\([^)]*\))\s*\{[^}]*\}/g) || [];

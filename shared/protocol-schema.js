@@ -58,6 +58,7 @@ export const PROTOCOL_SCHEMA = {
   [T.START_WORKOUT]: [T.START_WORKOUT_DATA, 'snapshot', 'programId week dayInWeek startTime accept'],
   [T.SYNC_WORKOUT_SETS]: [T.SYNC_WORKOUT_SETS_RESULT, 'ack', 'sets'],
   [T.GET_SETTINGS]: [T.SETTINGS_DATA, 'object', 'diagnostics'],
+  [T.UPLOAD_DIAGNOSTICS]: [T.DIAGNOSTICS_STORED, 'object', 'diagnostics'],
   [T.GET_EXERCISE_IMAGE]: [T.EXERCISE_IMAGE_DATA, 'image', 'imageUrl requestId forceRefresh'],
   [T.DISCARD_WORKOUT]: [T.DISCARD_WORKOUT_RESULT, 'object', 'startTime'],
 };

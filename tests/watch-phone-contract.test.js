@@ -328,6 +328,12 @@ const END_TO_END = {
     assert.equal(page.accountSettings.workoutDiagnosticsEnabled, false);
     return link;
   },
+  async [T.UPLOAD_DIAGNOSTICS]() {
+    const link = createPhoneLink(createFakeCloud(buildApiWorkout([[0, 1]])));
+    link.setAuto(true);
+    assert.deepEqual((await link.request(T.UPLOAD_DIAGNOSTICS, { diagnostics: { version: 1, health: {} } })).payload, {});
+    return link;
+  },
   async [T.GET_WORKOUT_NEXT]() {
     const { link, page } = cloudCompanion(buildApiWorkout([[1, 2], [0, 1]]));
     page.loadPrograms();

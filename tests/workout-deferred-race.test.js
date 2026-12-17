@@ -63,9 +63,10 @@ test('deferred snapshots preserve newer writes, navigation and recovery across s
       if (timing !== 'pending') {
         release({ payload: {} });
         await sync;
+        // The phone has the acknowledged set; a poll after the tap must not lose it.
+        current = structuredClone(oldSnapshot);
+        current.entries[1].sets[0].completed = { reps: 5, weight: '20kg' };
         if (timing === 'latest snapshot') {
-          current = structuredClone(oldSnapshot);
-          current.entries[1].sets[0].completed = { reps: 5, weight: '20kg' };
           current.entries[1].sets[1].reps = 8;
           await controller.pollCurrent();
         }
@@ -73,6 +74,11 @@ test('deferred snapshots preserve newer writes, navigation and recovery across s
       const writes = controller.getWorkoutSetWrites();
       controller[action]();
       assert.deepEqual(controller.getWorkoutSetWrites(), writes);
+      if (action === 'nextSet') {
+        // The tap only advances the watch; the held-back snapshot is adopted by the next poll.
+        await new Promise((resolve) => setImmediate(resolve));
+        await controller.pollCurrent();
+      }
       assert.equal(controller.view().entryId, 'entry-1');
       if (timing === 'latest snapshot') assert.equal(controller.view().currentSet.targetReps, 8);
       const restored = createWorkoutController({ mapWorkout: workoutToDayPlan, store, now: () => 1000 });

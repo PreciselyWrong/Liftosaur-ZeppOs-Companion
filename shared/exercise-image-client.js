@@ -1,5 +1,5 @@
 import { MESSAGE_TYPES } from './protocol.js';
-import { EXERCISE_IMAGE_FAILURES, MAX_EXERCISE_IMAGE_BYTES, normalizeExerciseImageUrl } from './exercise-images.js';
+import { EXERCISE_IMAGE_FAILURES, MAX_EXERCISE_IMAGE_FILE_BYTES, normalizeExerciseImageUrl } from './exercise-images.js';
 
 const MAX_CACHED_IMAGES = 4;
 const MAX_QUEUE_SIZE = 16;
@@ -106,9 +106,9 @@ export function createExerciseImageClient({
         for (const item of saved) {
           if (item?.url && item?.src) {
             const size = fileSize(item.src);
-            if (size > 0) {
-              entries.set(item.url, { url: item.url, status: 'ready', src: item.src });
-            }
+            // Drawing an oversize file exhausts watch memory, so its bytes are removed, not adopted.
+            if (size > MAX_EXERCISE_IMAGE_FILE_BYTES) remove(item.src);
+            else if (size > 0) entries.set(item.url, { url: item.url, status: 'ready', src: item.src });
           }
         }
       }
@@ -449,7 +449,7 @@ export function createExerciseImageClient({
       const size = state === 'transferred' ? transferredFileSize(file) : 0;
       const valid = state === 'transferred'
         && size > 0
-        && size <= MAX_EXERCISE_IMAGE_BYTES
+        && size <= MAX_EXERCISE_IMAGE_FILE_BYTES
         && typeof file.filePath === 'string'
         && file.filePath.startsWith('data://');
       if (!valid && state === 'transferred' && !isCachedPath(file.filePath)) remove(file.filePath);
@@ -474,9 +474,17 @@ export function createExerciseImageClient({
     file.on('change', accept);
     const matches = enabled && expected && url === expected.url
       && file.params.requestId === expected.requestId;
-    if (!matches || file.fileSize > MAX_EXERCISE_IMAGE_BYTES) {
+    if (!matches || file.fileSize > MAX_EXERCISE_IMAGE_FILE_BYTES) {
       try { file.cancel(); } catch {}
-      if (matches) finish(expected, 'unavailable', null, { reason: 'FILE_TOO_LARGE' });
+      if (!matches) return;
+      // A phone cache converted under an older limit can be oversize: one fresh conversion replaces it.
+      if (file.params.cached === true && !expected.cacheRetried) {
+        expected.cacheRetried = true;
+        transfer = null;
+        requestActive(expected, true);
+        return;
+      }
+      finish(expected, 'unavailable', null, { reason: 'FILE_TOO_LARGE' });
       return;
     }
     transfer = file;

@@ -60,6 +60,20 @@ function validateSelection(payload, checkStartTime) {
 }
 
 export function createSideRouter({ programService = null, workoutService = null, workoutAbandoner = null, exerciseImageService = null, diagnosticsStorage = null, log = console.log } = {}) {
+  function diagnosticsEnabledOnPhone() {
+    try {
+      return normalizeWorkoutDiagnosticsEnabled(diagnosticsStorage?.getItem(WORKOUT_DIAGNOSTICS_ENABLED_KEY));
+    } catch {
+      return false;
+    }
+  }
+
+  function storeWatchDiagnostics(report) {
+    if (!diagnosticsStorage) return;
+    if (diagnosticsEnabledOnPhone()) createWorkoutDiagnostics(diagnosticsStorage).replace(report);
+    else storeWatchHealth(diagnosticsStorage, report);
+  }
+
   function notConfigured(message) {
     return createError(message, ERROR_CODES.NOT_CONFIGURED, 'No Liftosaur API key configured on the phone');
   }
@@ -234,19 +248,21 @@ export function createSideRouter({ programService = null, workoutService = null,
         case MESSAGE_TYPES.GET_SETTINGS:
           if (!workoutService) return notConfigured(rawMessage);
           try {
-            let diagnosticsEnabled = false;
-            try {
-              diagnosticsEnabled = normalizeWorkoutDiagnosticsEnabled(diagnosticsStorage?.getItem(WORKOUT_DIAGNOSTICS_ENABLED_KEY));
-            } catch {}
-            if (rawMessage.payload?.diagnostics && diagnosticsStorage) {
-              if (diagnosticsEnabled) createWorkoutDiagnostics(diagnosticsStorage).replace(rawMessage.payload.diagnostics);
-              else storeWatchHealth(diagnosticsStorage, rawMessage.payload.diagnostics);
-            }
+            const diagnosticsEnabled = diagnosticsEnabledOnPhone();
+            if (rawMessage.payload?.diagnostics) storeWatchDiagnostics(rawMessage.payload.diagnostics);
             const result = await workoutService.getSettings();
             return createReply(rawMessage, MESSAGE_TYPES.SETTINGS_DATA, {
               ...result,
               workoutDiagnosticsEnabled: diagnosticsEnabled,
             });
+          } catch (err) {
+            return apiFailure(rawMessage, err);
+          }
+
+        case MESSAGE_TYPES.UPLOAD_DIAGNOSTICS:
+          try {
+            if (rawMessage.payload?.diagnostics) storeWatchDiagnostics(rawMessage.payload.diagnostics);
+            return createReply(rawMessage, MESSAGE_TYPES.DIAGNOSTICS_STORED, {});
           } catch (err) {
             return apiFailure(rawMessage, err);
           }

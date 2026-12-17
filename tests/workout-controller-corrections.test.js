@@ -79,6 +79,8 @@ test('corrections append behind an in-flight completion without mutating it', as
   f.advance();
   await f.controller.requestRefresh();
   f.controller.nextSet();
+  f.advance();
+  await f.controller.requestRefresh();
   assert.equal(f.controller.canCorrectLastSet().set.weight, 70);
   assert.equal(f.controller.view().pending.set.weight, 65);
 });
@@ -127,7 +129,8 @@ test('a known deferred Cloud edit refuses the draft without losing local work', 
   const draft = f.controller.createLastSetDraft().draft;
   f.remote.entries[0].sets[0].completed.rpe = 9;
   f.advance();
-  assert.equal(await f.controller.requestRefresh(), true);
+  assert.equal(await f.controller.requestRefresh(), false);
+  assert.equal(f.controller.hasDeferredServerWorkout(), true);
   const before = f.controller.getWorkoutSetWrites();
   assert.equal(f.controller.saveLastSetCorrection({ ...draft, weight: 65 }).success, false);
   assert.deepEqual(f.controller.getWorkoutSetWrites(), before);

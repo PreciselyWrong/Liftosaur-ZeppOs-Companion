@@ -1017,7 +1017,7 @@ test('poll/adoption never replaces pending writes', async () => {
   assert.equal(transport.calls.filter((c) => c.type === MESSAGE_TYPES.GET_WORKOUT_CURRENT).length, 0);
 });
 
-test('REST snapshot defers and applies only on next set', async () => {
+test('REST snapshot defers without a render and applies on the poll after next set', async () => {
   const adapter = createMemoryStorageAdapter();
   const store = createSessionStore(adapter);
   const transport = createFakeTransport();
@@ -1068,6 +1068,10 @@ test('REST snapshot defers and applies only on next set', async () => {
 
   controller.nextSet();
   assert.equal(controller.view().state, SESSION_STATES.ACTIVE_SET);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+  await controller.pollCurrent();
   assert.equal(controller.hasDeferredServerWorkout(), false);
   assert.equal(controller.view().currentSet.targetReps, 8);
   assert.equal(controller.view().currentSet.weight, 102.5);
@@ -1467,8 +1471,9 @@ test('REST issues one passive GET after 120 seconds without increasing the caden
 
   currentTime += 1000;
   pollResult = await controller.pollCurrent();
-  // The acknowledgement carried no snapshot, so this first read is new to the watch and deferred.
-  assert.equal(pollResult, true);
+  // The acknowledgement carried no snapshot, so this first read is new to the watch and held back without a change.
+  assert.equal(pollResult, false);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
   assert.equal(getCalls, 1);
 
   currentTime += 60000;
@@ -2159,7 +2164,7 @@ test('controller preserves selected pending exercise during rest across persiste
   assert.equal(restored.view().pending.set.weight, 82.5);
 });
 
-test('deferred server snapshot during rest does not reset rest or undo selection, and adopts selected exercise on nextSet', async () => {
+test('deferred server snapshot during rest does not reset rest or undo selection, and adopts selected exercise on the poll after nextSet', async () => {
   const adapter = createMemoryStorageAdapter();
   const store = createSessionStore(adapter);
   const transport = createFakeTransport();
@@ -2205,9 +2210,12 @@ test('deferred server snapshot during rest does not reset rest or undo selection
   // Lifter edits pending set
   controller.adjustWeight(1);
 
-  // Advance to next set
+  // Advance to next set: the held-back snapshot is adopted by the poll that follows
   controller.nextSet();
   assert.equal(controller.view().state, SESSION_STATES.ACTIVE_SET);
+  assert.equal(controller.hasDeferredServerWorkout(), true);
+  await new Promise((resolve) => setImmediate(resolve));
+  await controller.pollCurrent();
   assert.equal(controller.hasDeferredServerWorkout(), false);
   assert.equal(controller.view().exerciseName, 'Bench Press');
   assert.equal(controller.view().currentSet.weight, 82.5);

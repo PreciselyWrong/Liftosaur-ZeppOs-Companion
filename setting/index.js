@@ -4,27 +4,11 @@ import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-setti
 import { WORKOUT_DIAGNOSTICS_KEY, WORKOUT_DIAGNOSTICS_ENABLED_KEY, WORKOUT_DIAGNOSTICS_EMPTY, formatWorkoutDiagnostics, normalizeWorkoutDiagnosticsEnabled, summarizeWorkoutHealth, withoutDiagnosticSteps } from '../shared/workout-diagnostics.js';
 import { MEMORY_THRESHOLDS } from '../shared/memory-governor.js';
 import { WATCH_OPTIONS, normalizeWatchOptions } from '../shared/watch-options.js';
+import { DEFAULT_SCREEN_ON_DURATION, normalizeScreenOnDuration } from '../shared/screen-on.js';
 
 function isDemoApiKey(value) {
   const key = String(value || '').trim().toLowerCase();
   return !key || key === 'demo' || key === 'dummy';
-}
-
-function normalizeScreenOnDuration(value) {
-  let candidate = value;
-  if (typeof candidate === 'string') {
-    try {
-      candidate = JSON.parse(candidate);
-    } catch (e) {
-      // Plain Select values are not JSON.
-    }
-  }
-  if (typeof candidate === 'object' && candidate !== null) {
-    candidate = candidate.value;
-  }
-  if (candidate === 'always') return 'always';
-  const seconds = Number(candidate);
-  return [60, 120, 240].includes(seconds) ? seconds : 120;
 }
 
 function normalizeDisplaySetting(key) {
@@ -242,7 +226,7 @@ function diagnosticsReport(stored) {
 AppSettingsPage({
   state: {
     apiKey: '',
-    screenOnDuration: 120,
+    screenOnDuration: DEFAULT_SCREEN_ON_DURATION,
     getReadySeconds: 5,
     exerciseImages: false,
     showWorkoutProgress: false,

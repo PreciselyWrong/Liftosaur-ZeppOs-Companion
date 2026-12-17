@@ -11,6 +11,7 @@ import { normalizeGetReadySeconds } from '../shared/timed-settings.js';
 import { normalizeExerciseImages } from '../shared/exercise-images.js';
 import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-settings.js';
 import { WATCH_OPTIONS, normalizeWatchOptions } from '../shared/watch-options.js';
+import { DEFAULT_SCREEN_ON_DURATION, normalizeScreenOnDuration } from '../shared/screen-on.js';
 import { createExerciseImageService } from './exercise-image-service.js';
 
 let sideServiceInstance = null;
@@ -63,7 +64,7 @@ function getEffectiveStorage() {
 
 function getEffectiveSettings() {
   const apiKey = getEffectiveApiKey();
-  let screenOnDuration = 120;
+  let screenOnDuration = DEFAULT_SCREEN_ON_DURATION;
   let getReadySeconds = 5;
   let exerciseImages = false;
   let displaySettings = normalizeWorkoutDisplaySettings();
@@ -83,24 +84,7 @@ function getEffectiveSettings() {
         showPlateBreakdown: storage.getItem('showPlateBreakdown'),
       });
       watchOptions = normalizeWatchOptions(Object.fromEntries(WATCH_OPTIONS.map(({ key }) => [key, storage.getItem(key)])));
-      const rawScreenDuration = storage.getItem('screenOnDuration');
-      let parsedScreenDuration = rawScreenDuration;
-      if (typeof rawScreenDuration === 'string') {
-        try {
-          parsedScreenDuration = JSON.parse(rawScreenDuration);
-        } catch (e) {
-          parsedScreenDuration = rawScreenDuration;
-        }
-      }
-      if (typeof parsedScreenDuration === 'object' && parsedScreenDuration !== null) {
-        parsedScreenDuration = parsedScreenDuration.value;
-      }
-      if (parsedScreenDuration === 'always') {
-        screenOnDuration = 'always';
-      } else {
-        const seconds = Number(parsedScreenDuration);
-        screenOnDuration = [60, 120, 240].includes(seconds) ? seconds : 120;
-      }
+      screenOnDuration = normalizeScreenOnDuration(storage.getItem('screenOnDuration'));
     }
   } catch (err) {
     console.log('[liftosaur-side] local settings read failed:', err?.message || String(err));

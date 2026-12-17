@@ -6,7 +6,9 @@ import { normalizeGetReadySeconds } from '../../shared/timed-settings.js';
 import { exerciseInfoPages } from '../../shared/exercise-info-pages.js';
 import { INFO_NAV, INFO_TEXT_LAYOUT, WORKOUT_INFO_PANEL } from '../../shared/exercise-info-layout.js';
 import { normalizeExerciseImages } from '../../shared/exercise-images.js';
+import { ALWAYS_SCREEN_ON_MS, normalizeScreenOnDuration } from '../../shared/screen-on.js';
 import { normalizeWorkoutDisplaySettings, workoutProgress, weightStepperDisplay } from '../../shared/workout-display-settings.js';
+import { capDiagnosticsUpload } from '../../shared/diagnostics-upload.js';
 import { createWatchExerciseImages } from '../../shared/watch-exercise-images.js';
 import { exerciseImagePreloadFor, holdExerciseImagesDuring, holdExerciseImagesDuringSaves, holdExerciseImagesWhile, PRELOAD_TAP_QUIET_MS, UI_WORK_QUIET_MS } from '../../shared/exercise-image-client.js';
 import { exerciseDisplayImageUrl } from '../../shared/exercise-notes.js';
@@ -128,8 +130,6 @@ const THEME = {
   textMuted: 0x4f5c6b,
 };
 
-const DEFAULT_SCREEN_ON_SECONDS = 120;
-const ALWAYS_SCREEN_ON_MS = 1800000;
 const PENDING_SYNC_RETRY_MS = 15000;
 
 const deviceInfo = getDeviceInfo();
@@ -477,8 +477,44 @@ function clearBrowseState() {
   defaultWorkoutPlan = null;
   defaultWorkoutFetchedAt = null;
 }
-let accountSettings = {};
+// The display keys of the last settings reply, read before the first frame: a relaunch that gets no
+// reply from the phone keeps the screen-on duration and the other display settings the lifter set.
+const ACCOUNT_SETTINGS_KEY = 'liftosaur.extension.settings.v1';
+const STORED_ACCOUNT_SETTING_KEYS = ['screenOnDuration', 'getReadySeconds', 'exerciseImages', 'showWorkoutProgress', 'showPlateBreakdown'];
+let storedAccountSettingsText = null;
+
+function storedAccountSettings() {
+  try {
+    storedAccountSettingsText = deviceStorage ? deviceStorage.getItem(ACCOUNT_SETTINGS_KEY, null) : null;
+    return storedAccountSettingsText ? JSON.parse(storedAccountSettingsText) : {};
+  } catch {
+    return {};
+  }
+}
+
+function storeAccountSettings(settings) {
+  const picked = {};
+  for (const key of STORED_ACCOUNT_SETTING_KEYS) {
+    if (settings[key] !== undefined) picked[key] = settings[key];
+  }
+  const text = JSON.stringify(picked);
+  if (!deviceStorage || text === storedAccountSettingsText) return;
+  try {
+    deviceStorage.setItem(ACCOUNT_SETTINGS_KEY, text);
+    storedAccountSettingsText = text;
+  } catch {
+    console.log('[lifto-ext] account settings not stored');
+  }
+}
+
+let accountSettings = storedAccountSettings();
 let displaySettingsLoad = null;
+let phoneRequestsInFlight = 0;
+// One diagnostics upload per launch, a few quiet seconds after it, never beside another phone request.
+const DIAGNOSTICS_UPLOAD_DELAY_MS = 5000;
+const DIAGNOSTICS_UPLOAD_RETRY_MS = 2000;
+let diagnosticsUploadPending = true;
+let diagnosticsUploadTimer = null;
 
 let listPage = 0;
 let readyPage = 0;
@@ -551,6 +587,7 @@ function send(type, payload = {}, options = {}) {
   }
   const timeoutMs = options.timeoutMs;
   workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PHONE_REQUEST, { request: type });
+  phoneRequestsInFlight += 1;
   return withRequestTimeout(widgetInstance.request(createMessage({ type, payload: withCompactAccept(type, payload) })), timeoutMs ? { timeoutMs } : {
     timeoutMs: PHONE_REQUEST_TIMEOUT_MS,
   }).then((res) => {
@@ -568,6 +605,8 @@ function send(type, payload = {}, options = {}) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PHONE_FAILED, { request: type, failure: phoneFailureReason(err) });
     }
     throw err;
+  }).finally(() => {
+    phoneRequestsInFlight -= 1;
   });
 }
 
@@ -679,7 +718,7 @@ function failRequest(err) {
 
 function logRecoverableError(message, err) {
   if (isTearingDown) return;
-  console.log(message, { code: err?.code || 'UNKNOWN' });
+  console.log(`${message} code=${String(err?.code ?? 'UNKNOWN')} ${String(err?.message || err?.reason || '')}`);
 }
 
 function handlePollFailure(err) {
@@ -739,10 +778,7 @@ function refreshSportMetrics() {
 }
 
 function selectedScreenOnDuration() {
-  const configured = accountSettings?.screenOnDuration;
-  if (configured === 'always') return 'always';
-  const seconds = Number(configured);
-  return [60, 120, 240].includes(seconds) ? seconds : DEFAULT_SCREEN_ON_SECONDS;
+  return normalizeScreenOnDuration(accountSettings?.screenOnDuration);
 }
 
 function applyDisplayHold() {
@@ -751,9 +787,12 @@ function applyDisplayHold() {
   const durationMs = duration === 'always' ? ALWAYS_SCREEN_ON_MS : duration * 1000;
   const gestureDuration = duration === 'always' ? 0 : durationMs;
   try {
-    setPageBrightTime({ brightTime: durationMs });
-    pauseDropWristScreenOff({ duration: gestureDuration });
-    pausePalmScreenOff({ duration: gestureDuration });
+    const codes = [
+      setPageBrightTime({ brightTime: durationMs }),
+      pauseDropWristScreenOff({ duration: gestureDuration }),
+      pausePalmScreenOff({ duration: gestureDuration }),
+    ];
+    if (codes.some(code => code !== 0)) console.log(`[lifto-ext] display hold codes=${codes.join(',')}`);
   } catch (err) {
     console.log('[lifto-ext] display hold unavailable');
   }
@@ -1432,13 +1471,19 @@ function renderPreparedTopBar(view) {
   renderWorkoutProgress(view);
   const topBar = PREPARED_TOP_BAR_LAYOUT;
   const metricIconWidth = 32;
-  if (syncWarning) {
-    addWidget(widget.TEXT, {
-      x: px(topBar.menu.x), y: px(topBar.y), w: px(topBar.menu.width), h: px(topBar.height),
-      color: THEME.orange, text_size: font('button'), align_h: align.CENTER_H, align_v: align.CENTER_V,
-      text_style: text_style.NONE, text: 'Sync!',
-    });
-  }
+  // The menu stays reachable during rest so the lifter can open the overview and pick another exercise.
+  addWidget(widget.BUTTON, {
+    x: px(topBar.menu.x), y: px(topBar.y), w: px(topBar.menu.width), h: px(topBar.height),
+    radius: px(topBar.height / 2), normal_color: THEME.card, press_color: THEME.cardActive,
+    text: syncWarning ? 'Sync!' : MENU_LABEL,
+    color: syncWarning ? THEME.orange : THEME.textPrimary,
+    text_size: font('button'),
+    diagnosticAction: 'OPEN_MENU',
+    click_func: () => {
+      isOverviewOpen = true;
+      scheduleRenderUI();
+    },
+  });
   addLiveButton('elapsed', {
     x: px(topBar.elapsed.x), y: px(topBar.y), w: px(topBar.elapsed.width), h: px(topBar.height),
     radius: px(12), normal_color: THEME.bg, press_color: THEME.primaryDark,
@@ -3925,23 +3970,51 @@ function retryConnection() {
   startInitialNetworkLoad();
 }
 
-function loadDisplaySettings() {
+function cancelDiagnosticsUpload() {
+  if (diagnosticsUploadTimer) clearTimeout(diagnosticsUploadTimer);
+  diagnosticsUploadTimer = null;
+}
+
+function scheduleDiagnosticsUpload(delayMs = DIAGNOSTICS_UPLOAD_DELAY_MS) {
+  if (!diagnosticsUploadPending || diagnosticsUploadTimer || isTearingDown || isPaused) return;
   const generation = lifecycleGeneration;
-  // build() starts the launch load and the onResume right after it asks again: one reply serves both.
-  if (displaySettingsLoad && displaySettingsLoad.generation === generation) return displaySettingsLoad.promise;
-  // Every resume asks for settings: the report goes once per new run, then only a small health patch.
-  const diagnosticsUpload = workoutDiagnostics.prepareUpload();
-  const promise = send(MESSAGE_TYPES.GET_SETTINGS, diagnosticsUpload.payload).then((settingsRes) => {
-    if (isTearingDown || generation !== lifecycleGeneration) return accountSettings;
+  diagnosticsUploadTimer = setTimeout(() => {
+    diagnosticsUploadTimer = null;
+    if (isTearingDown || isPaused || generation !== lifecycleGeneration) return;
+    sendDiagnosticsUpload();
+  }, delayMs);
+}
+
+function sendDiagnosticsUpload() {
+  if (phoneRequestsInFlight > 0) {
+    scheduleDiagnosticsUpload(DIAGNOSTICS_UPLOAD_RETRY_MS);
+    return;
+  }
+  const upload = workoutDiagnostics.prepareUpload();
+  if (!upload.payload.diagnostics) {
+    diagnosticsUploadPending = false;
+    return;
+  }
+  send(MESSAGE_TYPES.UPLOAD_DIAGNOSTICS, capDiagnosticsUpload(upload.payload)).then(() => {
+    upload.commit();
+    diagnosticsUploadPending = false;
+  }).catch((err) => logRecoverableError('[lifto-ext] diagnostics upload unavailable', err));
+}
+
+function loadDisplaySettings() {
+  // build() starts the launch load and onResume asks again after a pause: one request serves both.
+  if (displaySettingsLoad) return displaySettingsLoad.promise;
+  const promise = send(MESSAGE_TYPES.GET_SETTINGS).then((settingsRes) => {
+    if (isTearingDown) return accountSettings;
     const diagnosticsWereEnabled = workoutDiagnostics.isEnabled();
     workoutDiagnostics.setEnabled(normalizeWorkoutDiagnosticsEnabled(settingsRes.payload?.workoutDiagnosticsEnabled));
-    diagnosticsUpload.commit();
     if (!diagnosticsWereEnabled && workoutDiagnostics.isEnabled()) {
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.DIAGNOSTICS_ON);
     }
     const imagesWereEnabled = normalizeExerciseImages(accountSettings?.exerciseImages);
     const previousDisplay = normalizeWorkoutDisplaySettings(accountSettings);
     accountSettings = settingsRes.payload || {};
+    storeAccountSettings(accountSettings);
     const optionsChanged = applyWatchOptions(accountSettings);
     const currentDisplay = normalizeWorkoutDisplaySettings(accountSettings);
     const displayChanged = optionsChanged || Object.keys(previousDisplay).some((key) => previousDisplay[key] !== currentDisplay[key]);
@@ -3958,7 +4031,7 @@ function loadDisplaySettings() {
     }
     return accountSettings;
   });
-  const load = { generation, promise };
+  const load = { promise };
   displaySettingsLoad = load;
   const release = () => {
     if (displaySettingsLoad === load) displaySettingsLoad = null;
@@ -4315,6 +4388,7 @@ DataWidget(
         initialLoadPending = false;
         startInitialNetworkLoad();
       }
+      scheduleDiagnosticsUpload();
       if (firstBuild) memoryProbe.probe('build');
     },
 
@@ -4354,6 +4428,7 @@ DataWidget(
       }
       renderUI();
       if (screen === EXTENSION_SCREENS.CONNECTION && !isBusy) scheduleConnectionRetry();
+      scheduleDiagnosticsUpload();
     },
 
     onPause() {
@@ -4363,6 +4438,7 @@ DataWidget(
       cancelScheduledRender();
       cancelStepperSave();
       resetConnectionRetry();
+      cancelDiagnosticsUpload();
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.PAUSE);
       console.log('[lifto-ext] data-widget onPause');
       memoryProbe.probe('pause');
@@ -4389,6 +4465,7 @@ DataWidget(
       workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.EXIT);
       workoutDiagnostics.cancel();
       resetConnectionRetry();
+      cancelDiagnosticsUpload();
       workoutController?.dispose();
       stopClock();
       if (vibrationTimer) clearTimeout(vibrationTimer);

@@ -183,7 +183,8 @@ test('a save that fails on the watch reaches the phone summary with the build, d
   watch.page.onPause();
   watch.page.onResume();
   await flush();
-  watch.clock.advance(1000);
+  // The report leaves a few quiet seconds after the launch.
+  watch.clock.advance(6000);
   await flush();
   const summary = summarizeWorkoutHealth(store.map.get(WORKOUT_DIAGNOSTICS_KEY));
   assert.ok(summary, 'the phone holds a health summary although diagnostics are off');

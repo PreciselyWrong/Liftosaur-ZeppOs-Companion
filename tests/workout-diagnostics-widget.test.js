@@ -16,9 +16,10 @@ test('Workout records bounded steps around set completion and terminal save', ()
 
 test('Workout sends only the sanitized diagnostic report during settings refresh', () => {
   // The recorder decides the upload: steps only with the phone setting on, the health summary always.
-  assert.match(source, /send\(MESSAGE_TYPES\.GET_SETTINGS, diagnosticsUpload\.payload\)/);
-  assert.match(source, /diagnosticsUpload\.commit\(\)/);
-  assert.doesNotMatch(source, /if \(workoutDiagnostics\.isEnabled\(\)\) diagnosticsUpload\.commit/);
+  assert.match(source, /send\(MESSAGE_TYPES\.UPLOAD_DIAGNOSTICS, capDiagnosticsUpload\(upload\.payload\)\)/);
+  assert.match(source, /upload\.commit\(\)/);
+  assert.doesNotMatch(source, /send\(MESSAGE_TYPES\.GET_SETTINGS, diagnosticsUpload/);
+  assert.doesNotMatch(source, /if \(workoutDiagnostics\.isEnabled\(\)\) upload\.commit/);
   assert.match(source, /workoutDiagnostics\.setEnabled\(normalizeWorkoutDiagnosticsEnabled\(settingsRes\.payload\?\.workoutDiagnosticsEnabled\)\)/);
   assert.match(source, /onResume\(\)[\s\S]*loadDisplaySettings\(\)/);
   assert.doesNotMatch(source, /workoutDiagnostics\.record\([^)]*(?:dayName|exerciseName|apiKey|weight|reps)/);
