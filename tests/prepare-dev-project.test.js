@@ -85,7 +85,13 @@ test('development staging watch refreshes changed JavaScript', async () => {
     await new Promise((resolve, reject) => {
       const deadline = Date.now() + 3000;
       const check = () => {
-        const output = fs.readFileSync(path.join(destination, 'app.js'), 'utf8');
+        // The watcher deletes and rewrites the staged copy, so a read can land between the two.
+        let output = '';
+        try {
+          output = fs.readFileSync(path.join(destination, 'app.js'), 'utf8');
+        } catch (error) {
+          if (error.code !== 'ENOENT') return reject(error);
+        }
         if (output.includes('42')) return resolve();
         if (Date.now() >= deadline) return reject(new Error('staged source was not refreshed'));
         setTimeout(check, 50);
@@ -93,7 +99,12 @@ test('development staging watch refreshes changed JavaScript', async () => {
       check();
     });
   } finally {
-    watcher?.kill();
+    // A refresh still copying the staged zml runtime would race the cleanup below.
+    if (watcher && watcher.exitCode === null && watcher.signalCode === null) {
+      const exited = new Promise((resolve) => watcher.once('exit', resolve));
+      watcher.kill();
+      await exited;
+    }
     fs.rmSync(source, { recursive: true, force: true });
     fs.rmSync(destination, { recursive: true, force: true });
   }

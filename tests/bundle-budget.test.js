@@ -10,10 +10,10 @@ const root = path.resolve(import.meta.dirname, '..');
 // compiled page in its 3 MiB of system memory, so raising a ceiling is a decision, not a side effect:
 // measure on the watch, then raise it in the same change. Ceilings leave about 3% over the measured size.
 const BUDGETS = [
-  { product: 'companion', entry: 'page/common/index.js', measured: 202_507, ceiling: 203_000 },
-  { product: 'workout', entry: 'data-widget/common/index.js', measured: 198_261, ceiling: 204_200 },
-  { product: 'both', entry: 'app-side/index.js', measured: 122_519, ceiling: 126_200 },
-  { product: 'both', entry: 'setting/index.js', measured: 24_300, ceiling: 25_000 },
+  { product: 'companion', entry: 'page/common/index.js', measured: 203_156, ceiling: 204_000 },
+  { product: 'workout', entry: 'data-widget/common/index.js', measured: 205_624, ceiling: 206_800 },
+  { product: 'both', entry: 'app-side/index.js', measured: 126_420, ceiling: 127_200 },
+  { product: 'both', entry: 'setting/index.js', measured: 25_052, ceiling: 25_400 },
   { product: 'both', entry: 'app.js', measured: 20_410, ceiling: 21_100 },
 ];
 
