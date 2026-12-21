@@ -603,7 +603,8 @@ export function createWorkoutSession({
           ? exercise.sets.findIndex((set) => set.setId === payload.setId)
           : payload.setIndex - 1;
         const target = exercise.sets[setIndex];
-        if (!target || !setIsWarmup(exercise, setIndex)) break;
+        // An adoption replays the skip: a warmup the phone completed meanwhile stays, or later indexes shift.
+        if (!target || !setIsWarmup(exercise, setIndex) || setIndex < prog.completedSets.length) break;
 
         const pendingExerciseIndex = pendingIndex();
         const pendingProg = progress[pendingExerciseIndex];
@@ -673,7 +674,8 @@ export function createWorkoutSession({
           !activePauseReasons.has(reason)
         ) {
           if (!hasWorkoutPause() && restInfo && !restInfo.isPaused) {
-            restInfo.nativePausedRemainingMs = restInfo.endsAt - event.timestamp;
+            // A native pause found late is dated before the rest it must not lengthen.
+            restInfo.nativePausedRemainingMs = restInfo.endsAt - Math.max(event.timestamp, restInfo.startedAt);
           }
           beginPause(reason, event.timestamp);
         }

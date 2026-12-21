@@ -3169,7 +3169,7 @@ function renderActiveSetScreen(view) {
   }
 
   // Weight stepper
-  const weightDisplay = weightStepperDisplay(set.weight, view.unit,
+  const weightDisplay = weightStepperDisplay(set.weight, set.unit || view.unit,
     formatLoadoutLabel(set.weight, loadingEquipment, view.unit, set?.plates, set?.targetWeight),
     normalizeWorkoutDisplaySettings(accountSettings).showPlateBreakdown);
   renderStepper({
