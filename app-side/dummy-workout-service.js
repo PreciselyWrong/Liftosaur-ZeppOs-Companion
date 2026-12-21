@@ -4,6 +4,17 @@ import { normalizeWorkoutDisplaySettings } from '../shared/workout-display-setti
 import { watchOptionsReply } from '../shared/watch-options.js';
 import { normalizeScreenOnDuration } from '../shared/screen-on.js';
 
+const DEMO_ENTRY_PREFIX = 'demo-entry-';
+const DEMO_START_TIME_KEY = 'demoStartTime';
+
+// Removing the API key during a real workout leads its sets here: confirming them would lose them, so
+// the watch gets a code it retries and keeps its journal until the key is back.
+function notDemoWorkout() {
+  const error = new Error('API key missing on phone');
+  error.code = 'API_FAILED';
+  return error;
+}
+
 function clone(value) {
   return value === null || value === undefined ? value : JSON.parse(JSON.stringify(value));
 }
@@ -47,7 +58,7 @@ function planToWorkout(plan, { startTime = null } = {}) {
     },
     startTime,
     entries: plan.exercises.map((exercise, exerciseIndex) => {
-      const entryId = `demo-entry-${exercise.id || exerciseIndex + 1}`;
+      const entryId = `${DEMO_ENTRY_PREFIX}${exercise.id || exerciseIndex + 1}`;
       return {
         entryId,
         exerciseId: exercise.id || `demo-exercise-${exerciseIndex + 1}`,
@@ -83,10 +94,16 @@ function nextSelection(outline) {
   return days[lastIndex >= 0 && lastIndex + 1 < days.length ? lastIndex + 1 : 0];
 }
 
-export function createDummyWorkoutService({ catalogService, now = Date.now, getLocalSettings = null } = {}) {
+export function createDummyWorkoutService({ catalogService, now = Date.now, getLocalSettings = null, storage = null } = {}) {
   if (!catalogService) throw new Error('Dummy Workout service requires a catalog service');
 
   let currentWorkout = null;
+
+  // The start is stored because the phone restarts this service at will, and a demo must still finish then.
+  function isDemoStart(value) {
+    if (value === currentWorkout?.startTime) return true;
+    try { return storage?.getItem(DEMO_START_TIME_KEY) === String(value); } catch { return false; }
+  }
 
   async function buildWorkout(selection = {}) {
     const programs = await catalogService.listPrograms();
@@ -131,10 +148,14 @@ export function createDummyWorkoutService({ catalogService, now = Date.now, getL
       currentWorkout = workout
         ? { ...workout, startTime: Number.isFinite(payload.startTime) ? payload.startTime : now() }
         : null;
+      if (currentWorkout) {
+        try { storage?.setItem(DEMO_START_TIME_KEY, String(currentWorkout.startTime)); } catch {}
+      }
       return { workout: clone(currentWorkout) };
     },
 
     async syncWorkoutSets(sets) {
+      if (!sets.every((set) => String(set?.setId).startsWith(DEMO_ENTRY_PREFIX))) throw notDemoWorkout();
       if (currentWorkout) {
         const completedBySet = new Map(sets.map((set) => [set.setId, set.completed]));
         for (const entry of currentWorkout.entries) {
@@ -148,7 +169,8 @@ export function createDummyWorkoutService({ catalogService, now = Date.now, getL
       return { workout: clone(currentWorkout) };
     },
 
-    async finishWorkout() {
+    async finishWorkout(payload = {}) {
+      if (Number.isFinite(payload.startTime) && !isDemoStart(payload.startTime)) throw notDemoWorkout();
       currentWorkout = null;
       return { status: 'SAVED', mode: 'DEMO' };
     },

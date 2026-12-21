@@ -1,6 +1,7 @@
 import { parseLiftohistoryRecord } from '../shared/liftohistory.js';
 import { normalizeName } from '../shared/name.js';
 import { withRequestTimeout } from '../shared/request-timeout.js';
+import { resolveEquipmentId } from '../shared/weight-rounding.js';
 
 function cachedSource(load, now, timeout) {
   let pending = null, pendingKey = undefined, value, expiresAt = -Infinity, pinned = null, gen = 0;
@@ -42,17 +43,23 @@ function exerciseNotes(data, entry) {
   return matches.length === 1 && typeof matches[0].notes === 'string' ? matches[0].notes.trim() : '';
 }
 
+// The API names equipment by id ("leverageMachine"), the history by label ("Leverage Machine").
+const equipmentKey = (equipmentName) => normalizeName(resolveEquipmentId({ equipmentName }));
+
 function historyNotes(records, entry) {
   const name = normalizeName(entry.name);
-  const equipment = normalizeName(entry.equipment);
+  const equipment = equipmentKey(entry.equipment);
+  // A comma in a custom exercise name reads as equipment in the history, so its full name is compared too.
+  const isSameExercise = (exercise) =>
+    (normalizeName(exercise.name) === name && equipmentKey(exercise.equipment) === equipment)
+    || (!equipment && name.includes(',') && normalizeName(exercise.fullName) === name);
   if (!name) return '';
   const seen = new Set();
   const lines = [];
   for (const record of records) {
     for (const exercise of record.exercises) {
       const note = exercise.note?.trim();
-      if (!note || seen.has(note) || normalizeName(exercise.name) !== name
-        || normalizeName(exercise.equipment) !== equipment) continue;
+      if (!note || seen.has(note) || !isSameExercise(exercise)) continue;
       seen.add(note);
       lines.push(`- ${record.date.slice(0, 10)}: ${note}`);
       if (lines.length === 3) return `Past sessions\n${lines.join('\n')}`;

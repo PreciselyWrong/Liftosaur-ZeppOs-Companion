@@ -50,6 +50,18 @@ function splitOnSlash(line) {
     .filter((part) => part.length > 0);
 }
 
+/** Same split for a record header, where a quoted program or day name may hold ` / ` itself. */
+function splitHeader(line) {
+  const parts = [];
+  for (const part of splitOnSlash(line)) {
+    const last = parts.length - 1;
+    const hasOpenQuote = last >= 0 && parts[last].split('"').length === 2;
+    if (hasOpenQuote) parts[last] += ` / ${part}`;
+    else parts.push(part);
+  }
+  return parts;
+}
+
 function parseSetGroup(raw) {
   const match = String(raw).trim().match(SET_GROUP_RE);
   if (!match) return null;
@@ -154,7 +166,7 @@ function parseExerciseLine(line) {
 }
 
 function parseHeader(headerLine) {
-  const parts = splitOnSlash(headerLine.replace(/(?:\s*\/\s*)?exercises\s*:\s*\{\s*$/i, '').trim());
+  const parts = splitHeader(headerLine.replace(/(?:\s*\/\s*)?exercises\s*:\s*\{\s*$/i, '').trim());
   const header = {
     date: null,
     programName: null,

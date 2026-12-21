@@ -119,6 +119,7 @@ function getServices() {
       cachedWorkoutService = createDummyWorkoutService({
         catalogService: cachedProgramService,
         getLocalSettings: getEffectiveSettings,
+        storage: getEffectiveStorage(),
       });
     }
     return {
@@ -185,6 +186,8 @@ AppSideService(
       if (key === 'exerciseImages') exerciseImageService?.cancel();
       console.log('[liftosaur-side] settings changed:', key);
       sideServiceInstance = this;
+      // Every other setting is read again on each request; dropping the services would end a demo workout.
+      if (key && key !== 'apiKey') return;
       cachedKey = null;
       cachedDeviceId = null;
       cachedProgramService = null;
