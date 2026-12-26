@@ -46,6 +46,11 @@ export function weightStepFor(unit) {
   return unit === 'lb' ? 5 : 2.5;
 }
 
+/** Assisted sets (bands, machines) are prescribed below zero; every other weight stops at zero. */
+function weightFloorFor(targetWeight) {
+  return targetWeight < 0 ? -Infinity : 0;
+}
+
 function initialWeightFor(set) {
   return set?.targetWeight ?? (set?.askWeight ? 0 : null);
 }
@@ -56,9 +61,9 @@ const SET_ADJUSTMENTS = {
   [EVENT_TYPES.ADJUST_RPE]: 'currentRpe',
 };
 
-function adjustSetValue(type, value, delta) {
+function adjustSetValue(type, value, delta, weightFloor) {
   if (type === EVENT_TYPES.ADJUST_WEIGHT) {
-    return Math.max(0, Math.round(((value ?? 0) + delta) * 100) / 100);
+    return Math.max(weightFloor, Math.round(((value ?? 0) + delta) * 100) / 100);
   }
   if (type === EVENT_TYPES.ADJUST_REPS) return Math.max(0, (value ?? 0) + delta);
   return Math.min(10, Math.max(1, Math.round(((value ?? 8) + delta) * 2) / 2));
@@ -331,6 +336,11 @@ export function createWorkoutSession({
     return progress[pendingIndex()] || null;
   }
 
+  function pendingWeightFloor() {
+    const index = pendingIndex();
+    return weightFloorFor(exercises[index]?.sets[progress[index]?.currentSetIndex]?.targetWeight);
+  }
+
   function loadSetTargets(exerciseIdx, setIdx) {
     const exercise = exercises[exerciseIdx];
     const prog = progress[exerciseIdx];
@@ -492,7 +502,7 @@ export function createWorkoutSession({
         const prog = pendingProgress();
         if (!prog) break;
         const field = SET_ADJUSTMENTS[event.type];
-        prog[field] = adjustSetValue(event.type, prog[field], event.payload.delta);
+        prog[field] = adjustSetValue(event.type, prog[field], event.payload.delta, pendingWeightFloor());
         break;
       }
 
@@ -846,11 +856,15 @@ export function createWorkoutSession({
     }
     const prog = pendingProgress();
     if (!prog) return null;
-    return { target: [state, prog, prog.currentSetIndex], value: [prog[SET_ADJUSTMENTS[type]]] };
+    return {
+      target: [state, prog, prog.currentSetIndex],
+      value: [prog[SET_ADJUSTMENTS[type]]],
+      weightFloor: pendingWeightFloor(),
+    };
   }
 
   function projectAdjustment(type, start, delta) {
-    if (type !== EVENT_TYPES.ADJUST_REST) return [adjustSetValue(type, start.value[0], delta)];
+    if (type !== EVENT_TYPES.ADJUST_REST) return [adjustSetValue(type, start.value[0], delta, start.weightFloor)];
     const rest = {};
     REST_ADJUSTED_FIELDS.forEach((field, index) => { rest[field] = start.value[index]; });
     adjustRest(rest, delta, start.workoutPaused);
@@ -1174,7 +1188,6 @@ export function createWorkoutSession({
       latest.weight === null ||
       latest.weight === undefined ||
       !Number.isFinite(latest.weight) ||
-      latest.weight < 0 ||
       latest.reps === null ||
       latest.reps === undefined ||
       !Number.isInteger(latest.reps) ||
@@ -1182,14 +1195,19 @@ export function createWorkoutSession({
     ) {
       return { allowed: false, reason: 'Missing required values' };
     }
-    return { allowed: true, set: { ...latest } };
+    const target = exercises.flatMap((exercise) => exercise.sets).find((set) => set.setId === latest.setId);
+    return {
+      allowed: true,
+      set: { ...latest },
+      minWeight: Math.min(weightFloorFor(target?.targetWeight), weightFloorFor(latest.weight)),
+    };
   }
 
   function correctSet({ setId, weight, reps, timestamp = Date.now() } = {}) {
     if (state === SESSION_STATES.FINISHED || state === SESSION_STATES.NO_PLAN) return false;
     const check = canCorrectLastSet();
     if (!check.allowed || !check.set || check.set.setId !== setId) return false;
-    if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0) return false;
+    if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < check.minWeight) return false;
     if (typeof reps !== 'number' || !Number.isInteger(reps) || reps < 0) return false;
 
     const target = findCompletedSetById(setId);

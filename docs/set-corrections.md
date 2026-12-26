@@ -14,7 +14,7 @@ The status does not increase polling frequency. A pending correction prevents fi
 ## Correct the last set
 
 1. Open the recording status and choose **Edit last set**.
-2. Adjust the completed weight or repetitions.
+2. Adjust the completed weight or repetitions. An assisted set (negative weight) can stay below zero; any other weight stops at zero.
 3. Choose **Save**, or **Cancel** to leave the recorded result unchanged.
 
 Editing does not pause or restart rest, change the next prepared exercise, or add a completed set. Other recorded values, including RPE and timed durations, are retained.

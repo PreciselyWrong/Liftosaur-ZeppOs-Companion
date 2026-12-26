@@ -3650,11 +3650,11 @@ function renderEditLastSetScreen() {
     label: draft.unit.toUpperCase(),
     value: draft.weight === null ? '-' : String(draft.weight),
     onMinus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight - step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight - step) * 100) / 100);
       renderUI();
     },
     onPlus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight + step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight + step) * 100) / 100);
       renderUI();
     },
   });

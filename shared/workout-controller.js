@@ -1479,6 +1479,7 @@ export function createWorkoutController({
           reps: set.reps,
           unit: set.unit,
           step: weightStepFor(set.unit),
+          minWeight: check.minWeight,
         },
       };
     },
@@ -1507,7 +1508,7 @@ export function createWorkoutController({
           return { success: false, reason: 'Cloud set changed. Reopen the editor after rest.' };
         }
       }
-      if (!Number.isFinite(draft.weight) || draft.weight < 0 || !Number.isSafeInteger(draft.reps) || draft.reps < 0) {
+      if (!Number.isFinite(draft.weight) || draft.weight < check.minWeight || !Number.isSafeInteger(draft.reps) || draft.reps < 0) {
         return { success: false, reason: 'Enter a valid weight and whole repetitions.' };
       }
       if (check.set.weight === draft.weight && check.set.reps === draft.reps) return { success: true };
