@@ -3169,7 +3169,7 @@ function renderActiveSetScreen(view) {
   }
 
   // Weight stepper
-  const weightDisplay = weightStepperDisplay(set.weight, view.unit,
+  const weightDisplay = weightStepperDisplay(set.weight, set.unit || view.unit,
     formatLoadoutLabel(set.weight, loadingEquipment, view.unit, set?.plates, set?.targetWeight),
     normalizeWorkoutDisplaySettings(accountSettings).showPlateBreakdown);
   renderStepper({
@@ -3650,11 +3650,11 @@ function renderEditLastSetScreen() {
     label: draft.unit.toUpperCase(),
     value: draft.weight === null ? '-' : String(draft.weight),
     onMinus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight - step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight - step) * 100) / 100);
       renderUI();
     },
     onPlus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight + step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight + step) * 100) / 100);
       renderUI();
     },
   });

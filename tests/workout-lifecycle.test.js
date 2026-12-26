@@ -440,6 +440,31 @@ test('a relaunch without a phone reply applies the stored screen-on duration', (
   assert.equal(env.accountSettings.showPlateBreakdown, false);
 });
 
+test('a relaunch without a phone reply applies the stored images and get-ready settings before the session is restored', () => {
+  const launch = (accountSettings) => {
+    const { env } = fixture();
+    const calls = [];
+    Object.assign(env, {
+      accountSettings, isSyncDetailsOpen: false, isEditLastSetOpen: false, lastSetDraft: null, lastSetEditError: null,
+      createWatchExerciseImages: () => ({ setEnabled: (value) => calls.push(['images', value]) }),
+      createWorkoutController: () => ({
+        configureTimedSets: (options) => calls.push(['getReady', options.getReadySeconds]),
+        restore: () => { calls.push(['restore']); return { success: false }; },
+      }),
+      holdExerciseImagesDuringSaves: (store) => store, holdExerciseImagesDuring() {}, sessionStore: {},
+      handleExerciseImageChange() {}, markControllerUiDirty() {}, createGovernedRefreshPolicy() {}, planAdapter: {},
+      normalizeGetReadySeconds: (value) => value ?? 5, initialLoadPending: false, restoredDisplaySettingsPending: false,
+    });
+    const onInit = source.slice(source.indexOf('    onInit() {'), source.indexOf('\n    build() {'));
+    const applyStored = source.includes('function applyStoredAccountSettings(') ? extract('applyStoredAccountSettings') : '';
+    vm.runInContext(`${applyStored}\n({${onInit}}).onInit();`, env);
+    return calls;
+  };
+  assert.deepEqual(launch({ exerciseImages: true, getReadySeconds: 10 }), [['images', true], ['getReady', 10], ['restore']]);
+  // Turning the image client off deletes its cached files: no stored setting must never do that.
+  assert.deepEqual(launch({}), [['getReady', 5], ['restore']]);
+});
+
 test('the display hold logs its return codes when one is not zero', () => {
   const { env } = fixture();
   const logs = [];

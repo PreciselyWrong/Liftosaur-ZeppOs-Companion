@@ -55,6 +55,7 @@ for (const product of ['page', 'data-widget']) {
           reps: 5,
           unit: 'kg',
           step: 2.5,
+          minWeight: 0,
           isWarmup: false,
         },
       }),

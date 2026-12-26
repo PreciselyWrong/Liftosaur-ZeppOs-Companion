@@ -508,6 +508,14 @@ function storeAccountSettings(settings) {
 }
 
 let accountSettings = storedAccountSettings();
+
+// Before the first settings reply. The image client starts off, and turning it off deletes its cached
+// files, so only a stored "on" is applied.
+function applyStoredAccountSettings() {
+  if (normalizeExerciseImages(accountSettings.exerciseImages)) exerciseImages.setEnabled(true);
+  workoutController.configureTimedSets({ getReadySeconds: normalizeGetReadySeconds(accountSettings.getReadySeconds) });
+}
+
 let displaySettingsLoad = null;
 let phoneRequestsInFlight = 0;
 // One diagnostics upload per launch, a few quiet seconds after it, never beside another phone request.
@@ -2276,7 +2284,7 @@ function refreshActiveSetControls() {
   const loadingEquipment = isResting && pending ? pending.loadingEquipment : view.loadingEquipment;
   if (!set) return;
   const display = normalizeWorkoutDisplaySettings(accountSettings);
-  const weightDisplay = weightStepperDisplay(set.weight, view.unit, null, display.showPlateBreakdown);
+  const weightDisplay = weightStepperDisplay(set.weight, set.unit || view.unit, null, display.showPlateBreakdown);
   // The plate label follows the weight alone: a reps or RPE tap, or a hidden breakdown, skips its work.
   const shownWeight = liveWidgets['weight-value'];
   // Fitted like a full redraw, or the size would jump on the first tap on a square screen.
@@ -2297,7 +2305,7 @@ function refreshActiveSetControls() {
       color: hasPurpleBezel && pending?.changes.weight ? THEME.primaryLight : THEME.textPrimary,
     }),
     ...(showsLabel ? [updateLiveWidget('weight-label', {
-      text: weightStepperDisplay(set.weight, view.unit, plateLabelForSet(view, set, loadingEquipment, isResting), true).label,
+      text: weightStepperDisplay(set.weight, set.unit || view.unit, plateLabelForSet(view, set, loadingEquipment, isResting), true).label,
     })] : []),
     updateLiveWidget('reps-value', {
       text: formatEditableSetValue(set.reps, set.isAmrap),
@@ -2513,7 +2521,7 @@ function renderActiveSetScreen(view) {
   }
 
   // Steppers
-  const weightDisplay = rowYs.weight === undefined ? null : weightStepperDisplay(set?.weight, view.unit,
+  const weightDisplay = rowYs.weight === undefined ? null : weightStepperDisplay(set?.weight, set?.unit || view.unit,
     plateLabelForSet(view, set, loadingEquipment, isResting),
     normalizeWorkoutDisplaySettings(accountSettings).showPlateBreakdown);
   if (weightDisplay) renderStepper({
@@ -2979,11 +2987,11 @@ function renderEditLastSetScreen() {
     label: draft.unit.toUpperCase(),
     value: draft.weight === null ? '-' : String(draft.weight),
     onMinus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight - step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight - step) * 100) / 100);
       scheduleRenderUI();
     },
     onPlus: () => {
-      draft.weight = Math.max(0, Math.round((draft.weight + step) * 100) / 100);
+      draft.weight = Math.max(draft.minWeight, Math.round((draft.weight + step) * 100) / 100);
       scheduleRenderUI();
     },
   });
@@ -4340,6 +4348,7 @@ DataWidget(
         planAdapter,
       });
 
+      applyStoredAccountSettings();
       const restored = workoutController.restore();
       if (restored.success) {
         workoutDiagnostics.record(WORKOUT_DIAGNOSTIC_CODES.RESTORED);

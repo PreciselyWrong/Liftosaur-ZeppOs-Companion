@@ -25,6 +25,9 @@ import { encodeCompactPlan } from '../shared/compact-plan.js';
 
 const LOADED_TYPES = ['plates', 'fixed'];
 const PRE_START_EQUIPMENT_TTL_MS = 120000;
+// Below the 20 s the watch waits for a reply, so a lost call fails there and frees the shared request.
+const REMOTE_SETTINGS_TIMEOUT_MS = 15000;
+const ACCOUNT_UNITS_TIMEOUT_MS = 3000;
 
 function entrySequenceKey(workout) {
   if (!Array.isArray(workout?.entries)) return null;
@@ -304,7 +307,7 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
   // The account unit wins over the unit of the first weighted set, as when the watch mapped raw workouts.
   async function accountUnits() {
     try {
-      const settings = await loadRemoteSettings();
+      const settings = await withRequestTimeout(loadRemoteSettings(), { timeoutMs: ACCOUNT_UNITS_TIMEOUT_MS });
       return settings && settings.units ? settings.units : null;
     } catch {
       // The plan then takes the unit of its own sets; the watch gets its settings with its own request.
@@ -324,7 +327,9 @@ export function createWorkoutService({ client, catalogService, getLocalSettings 
     if (remoteSettings && now() < remoteSettingsExp) return Promise.resolve(remoteSettings);
     if (remoteSettingsReq) return remoteSettingsReq;
     const reqGen = settingsGen;
-    const req = Promise.resolve().then(() => client.getSettings()).then((res) => {
+    const req = withRequestTimeout(Promise.resolve().then(() => client.getSettings()), {
+      timeoutMs: REMOTE_SETTINGS_TIMEOUT_MS,
+    }).then((res) => {
       if (reqGen === settingsGen) {
         remoteSettings = res;
         remoteSettingsExp = now() + REMOTE_SETTINGS_TTL_MS;

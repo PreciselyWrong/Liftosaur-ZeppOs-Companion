@@ -171,6 +171,9 @@ export function createWorkoutController({
   let deferredServerWorkout = null;
   let deferredServerSignature = null;
   let lastServerWorkoutSignature = null;
+  // Set writes known when that signature was applied: more writes since then mean "unchanged" no longer
+  // describes this session, as when the lifter unticks a synced set on the phone.
+  let writesAtAdoption = 0;
   let needsFullRefresh = false;
   let phoneUpdateError = null;
   let sessionGeneration = 0;
@@ -269,8 +272,12 @@ export function createWorkoutController({
   // itself and saves once the tapping stops); the next persist() writes the whole session anyway.
   function mutateSession(action, defer = false) {
     if (disposed) return;
-    const writesBefore = deferredServerWorkout ? session.getWorkoutSetWritesCount() : 0;
+    const writesBefore = session.getWorkoutSetWritesCount();
     action();
+    // Logging a set after a failed discard means the lifter carried on: the next launch must not delete it.
+    if (directSync.discardRequestedAt !== null && !directDiscardPromise && session.getWorkoutSetWritesCount() > writesBefore) {
+      directSync.discardRequestedAt = null;
+    }
     // A delayed snapshot cannot describe sets completed after it was received.
     if (deferredServerWorkout && session.getWorkoutSetWritesCount() !== writesBefore) {
       clearDeferredServerWorkout();
@@ -465,6 +472,7 @@ export function createWorkoutController({
       ...directSync,
       acknowledgedSetCount: session.getWorkoutSetWritesCount(),
     });
+    writesAtAdoption = session.getWorkoutSetWritesCount();
     clearDeferredServerWorkout();
     persist();
     notifyChange();
@@ -568,7 +576,7 @@ export function createWorkoutController({
     const timestamp = now();
     if (Number.isFinite(overrides.weight) && overrides.weight !== current.weight) {
       session.adjustWeight(
-        (overrides.weight - (current.weight ?? 0)) / weightStepFor(current.unit),
+        (overrides.weight - (current.weight ?? 0)) / weightStepFor(dayPlan.unit),
         { timestamp }
       );
     }
@@ -599,6 +607,7 @@ export function createWorkoutController({
     directSync = normalizeDirectSync(sync, defaultMode);
     clearDeferredServerWorkout();
     lastServerWorkoutSignature = typeof serverSignature === 'string' && serverSignature ? serverSignature : null;
+    writesAtAdoption = session.getWorkoutSetWritesCount();
     needsFullRefresh = false;
     savedToCloud = false;
     currentStatus = { code: SYNC_STATUS_CODES.IDLE, detail: null, error: null };
@@ -1061,7 +1070,10 @@ export function createWorkoutController({
       const serverWorkout = unchanged ? deferredServerWorkout : readPlan(replyPayload);
       policy.markSuccess();
       if (unchanged) phoneIsCurrent();
-      if (unchanged && !serverWorkout) return false;
+      if (unchanged && !serverWorkout) {
+        if (session === sessionAtPollStart && writeCountAtPollStart !== writesAtAdoption) lastServerWorkoutSignature = null;
+        return false;
+      }
       const stateNow = session.state();
       if (
         session !== sessionAtPollStart ||
@@ -1101,6 +1113,7 @@ export function createWorkoutController({
         const serverSignature = unchanged ? deferredServerSignature : serverSignatureOf(replyPayload, serverWorkout);
         if (serverSignature === lastServerWorkoutSignature) {
           clearDeferredServerWorkout();
+          if (currentWriteCount !== writesAtAdoption) lastServerWorkoutSignature = null;
           return false;
         }
         if (stateNow === SESSION_STATES.REST) {
@@ -1466,6 +1479,7 @@ export function createWorkoutController({
           reps: set.reps,
           unit: set.unit,
           step: weightStepFor(set.unit),
+          minWeight: check.minWeight,
         },
       };
     },
@@ -1494,7 +1508,7 @@ export function createWorkoutController({
           return { success: false, reason: 'Cloud set changed. Reopen the editor after rest.' };
         }
       }
-      if (!Number.isFinite(draft.weight) || draft.weight < 0 || !Number.isSafeInteger(draft.reps) || draft.reps < 0) {
+      if (!Number.isFinite(draft.weight) || draft.weight < check.minWeight || !Number.isSafeInteger(draft.reps) || draft.reps < 0) {
         return { success: false, reason: 'Enter a valid weight and whole repetitions.' };
       }
       if (check.set.weight === draft.weight && check.set.reps === draft.reps) return { success: true };

@@ -35,7 +35,7 @@ const SET_GROUP_RE = new RegExp(
     '(?:-([0-9]+))?' + //                3 max reps of a range
     '(?:\\|([0-9]+))?' + //              4 reps of the weaker side (unilateral)
     '(\\+)?' + //                        5 AMRAP marker
-    '(?:\\s+([0-9]*\\.?[0-9]+)\\s*(kg|lb|lbs|%)(\\+)?)?' + // 6 weight or percent 7 unit 8 ask-weight marker
+    '(?:\\s+(-?[0-9]*\\.?[0-9]+)\\s*(kg|lb|lbs|%)(\\+)?)?' + // 6 weight or percent 7 unit 8 ask-weight marker
     '(?:\\s*@\\s*([0-9]*\\.?[0-9]+)(\\+)?)?' + //           9 RPE 10 logged marker
     '(?:\\s+([0-9]+)\\s*s\\b)?' + //     11 rest timer
     '(?:\\s*\\(([^)]*)\\))?' + //        12 label
@@ -48,6 +48,18 @@ function splitOnSlash(line) {
     .split(' / ')
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
+}
+
+/** Same split for a record header, where a quoted program or day name may hold ` / ` itself. */
+function splitHeader(line) {
+  const parts = [];
+  for (const part of splitOnSlash(line)) {
+    const last = parts.length - 1;
+    const hasOpenQuote = last >= 0 && parts[last].split('"').length === 2;
+    if (hasOpenQuote) parts[last] += ` / ${part}`;
+    else parts.push(part);
+  }
+  return parts;
 }
 
 function parseSetGroup(raw) {
@@ -154,7 +166,7 @@ function parseExerciseLine(line) {
 }
 
 function parseHeader(headerLine) {
-  const parts = splitOnSlash(headerLine.replace(/(?:\s*\/\s*)?exercises\s*:\s*\{\s*$/i, '').trim());
+  const parts = splitHeader(headerLine.replace(/(?:\s*\/\s*)?exercises\s*:\s*\{\s*$/i, '').trim());
   const header = {
     date: null,
     programName: null,
