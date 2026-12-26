@@ -221,3 +221,12 @@ test('history without program metadata retains its date and exercise comments', 
   assert.equal(record.date, '2026-09-07T10:00:00Z');
   assert.equal(record.exercises[0].note, 'Keep heels down');
 });
+
+test('an assisted set keeps its negative weight', () => {
+  const [group] = parseSetGroups('3x8 -18kg @8 120s');
+  assert.equal(group?.weight, -18);
+  assert.equal(group.unit, 'kg');
+  assert.equal(group.count, 3);
+  assert.equal(group.restSeconds, 120);
+  assert.equal(parseSetGroups('3x8-10 -22.5lb')[0]?.weight, -22.5);
+});

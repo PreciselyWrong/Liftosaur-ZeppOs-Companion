@@ -35,7 +35,7 @@ const SET_GROUP_RE = new RegExp(
     '(?:-([0-9]+))?' + //                3 max reps of a range
     '(?:\\|([0-9]+))?' + //              4 reps of the weaker side (unilateral)
     '(\\+)?' + //                        5 AMRAP marker
-    '(?:\\s+([0-9]*\\.?[0-9]+)\\s*(kg|lb|lbs|%)(\\+)?)?' + // 6 weight or percent 7 unit 8 ask-weight marker
+    '(?:\\s+(-?[0-9]*\\.?[0-9]+)\\s*(kg|lb|lbs|%)(\\+)?)?' + // 6 weight or percent 7 unit 8 ask-weight marker
     '(?:\\s*@\\s*([0-9]*\\.?[0-9]+)(\\+)?)?' + //           9 RPE 10 logged marker
     '(?:\\s+([0-9]+)\\s*s\\b)?' + //     11 rest timer
     '(?:\\s*\\(([^)]*)\\))?' + //        12 label
